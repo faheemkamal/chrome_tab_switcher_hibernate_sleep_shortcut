@@ -149,6 +149,10 @@ it. `powercfg /requests` (as admin) shows what is keeping it awake. Also try `De
 **Sleep only turns the screen off.** On Modern Standby PCs that *is* sleep: the PC keeps
 some background activity, like a phone. `powercfg /sleepstudy` shows how deep it slept.
 
+**Windows won't run the app at all.** If *Smart App Control* is on (Windows Security →
+App & browser control), Windows 11 blocks programs that aren't code-signed, and there is no
+"Run anyway" button. In that case Smart App Control has to be turned off to use this app.
+
 **Antivirus warning.** To catch Ctrl+Alt+arrows only in Chrome, the app uses a keyboard hook
 (as AutoHotkey does), which some antivirus programs distrust in unsigned programs. All the code
 is in this repository; you can build it yourself (below).
@@ -181,6 +185,9 @@ an end-to-end keyboard test on a real Windows desktop (`tests/hooktest.c`). Push
   open the Windows task switcher. Before lifting Alt it taps an unused key code, so Chrome
   doesn't treat the release as an Alt "tap" and jump to its menu (AutoHotkey uses the same
   trick). Then it presses Alt again, so holding Ctrl+Alt and tapping the arrow keeps working.
+  Windows can silently drop keyboard hooks while a PC sleeps (a common reason AutoHotkey
+  hotkeys stop working after sleep), so the app reinstalls its hook after waking, after
+  unlocking, and whenever the screen turns back on.
 - **Sleep and hibernate shortcuts** use `RegisterHotKey`, which works even while an
   administrator window is active.
 - **Sleep:** on Modern Standby PCs, `NtPowerInformation(ScreenOff)`, the call Windows' own

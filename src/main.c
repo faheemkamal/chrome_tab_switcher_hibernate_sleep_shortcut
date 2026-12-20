@@ -88,6 +88,12 @@ static HFONT g_mono_font;
 static volatile LONG g_power_busy, g_hiber_busy;
 static CRITICAL_SECTION g_log_lock;
 static BOOL g_log_ready;
+static HPOWERNOTIFY g_display_notify;
+static int g_display_state = -1;     /* 0 off, 1 on, 2 dimmed, -1 unknown */
+
+/* GUID_CONSOLE_DISPLAY_STATE (declared here to avoid needing uuid.lib) */
+static const GUID TPS_GUID_CONSOLE_DISPLAY_STATE =
+    { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } };
 
 static const WCHAR WND_CLASS[] = L"TabPowerShortcuts.Main";
 static const WCHAR DIAG_CLASS[] = L"TabPowerShortcuts.Diagnostics";
@@ -951,6 +957,20 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         } else if (wp == PBT_APMRESUMEAUTOMATIC) {
             app_log(L"Windows resumed");
             restart_hook(L"resume");
+        } else if (wp == PBT_POWERSETTINGCHANGE && lp) {
+            /* Waking from Modern Standby doesn't always send a resume
+             * message, but the display always comes back on. Windows can
+             * silently drop a keyboard hook while the PC sleeps, so put it
+             * back then. */
+            const POWERBROADCAST_SETTING *ps = (const POWERBROADCAST_SETTING *)lp;
+            if (!memcmp(&ps->PowerSetting, &TPS_GUID_CONSOLE_DISPLAY_STATE, sizeof(GUID)) &&
+                ps->DataLength >= sizeof(DWORD)) {
+                DWORD state;
+                memcpy(&state, ps->Data, sizeof state);
+                if (state == 1 && g_display_state == 0)
+                    restart_hook(L"display on");
+                g_display_state = (int)state;
+            }
         }
         return TRUE;
 
@@ -1223,6 +1243,8 @@ static int run_tray_app(void)
         ChangeWindowMessageFilterEx(g_wnd, g_msg_taskbar_created, MSGFLT_ALLOW, NULL);
     tray_set(NIM_ADD);
     WTSRegisterSessionNotification(g_wnd, NOTIFY_FOR_THIS_SESSION);
+    g_display_notify = RegisterPowerSettingNotification(g_wnd, &TPS_GUID_CONSOLE_DISPLAY_STATE,
+                                                        DEVICE_NOTIFY_WINDOW_HANDLE);
 
     apply_settings();
     show_settings_problems();
@@ -1235,6 +1257,8 @@ static int run_tray_app(void)
     rc = message_loop();
 
     hook_stop();
+    if (g_display_notify)
+        UnregisterPowerSettingNotification(g_display_notify);
     WTSUnRegisterSessionNotification(g_wnd);
     if (g_mono_font)
         DeleteObject(g_mono_font);
