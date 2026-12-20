@@ -6,6 +6,12 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "To publish a release, enter its version (for example v1.0.0). Leave empty to only build and test."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -57,18 +63,34 @@ jobs:
 
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Runs for a pushed v* tag (for example from a release created on
+    # GitHub), or for "Run workflow" with a version filled in.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release != '')
     needs: [mingw, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: TabPowerShortcuts
-      - name: Create the GitHub release
+          path: dist
+      - name: Create the release, or add the .exe to an existing one
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" TabPowerShortcuts.exe
-          --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release || github.ref_name }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+){1,2}$'; then
+            echo "::error::The version must look like v1.0.0 (got: $TAG)"
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/TabPowerShortcuts.exe --repo "$GITHUB_REPOSITORY" --clobber
+            echo "::notice::Added TabPowerShortcuts.exe to the existing release $TAG"
+          else
+            gh release create "$TAG" dist/TabPowerShortcuts.exe --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Tab & Power Shortcuts $TAG" \
+              --notes-file .github/release-notes.md
+            echo "::notice::Published release $TAG"
+          fi

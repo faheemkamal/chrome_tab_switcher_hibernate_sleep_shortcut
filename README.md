@@ -168,8 +168,13 @@ any errors.
 - Icons: `python3 tools/make_icons.py` (needs Pillow).
 
 Every push is built and tested on GitHub Actions: unit tests, a self-test of the app, and
-an end-to-end keyboard test on a real Windows desktop (`tests/hooktest.c`). Pushing a tag like
-`v1.0.0` publishes the `.exe` as a release.
+an end-to-end keyboard test on a real Windows desktop (`tests/hooktest.c`).
+
+**Publishing a release:** open **Actions → Build and test → Run workflow**, type a version
+such as `v1.0.0` and click **Run workflow**. After the build and the Windows tests pass, the
+release appears on the Releases page with `TabPowerShortcuts.exe` attached. Creating a release
+on GitHub by hand (or pushing a `v…` tag) works too: the workflow then adds the tested `.exe`
+to it.
 
 ## How it works
 
