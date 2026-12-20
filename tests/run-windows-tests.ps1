@@ -29,6 +29,24 @@ if ($p.ExitCode -ne 0 -or -not (Test-Path $out)) {
     Write-Host "::notice title=selftest ($name)::passed. $power"
 }
 
+# When CI stamps a version, the exe must carry it (file properties and app).
+if ($env:TPS_VER_PATCH) {
+    $verh = Get-Content (Join-Path $PSScriptRoot "..\src\version.h") -Raw
+    $major = [regex]::Match($verh, '#define TPS_VER_MAJOR (\d+)').Groups[1].Value
+    $minor = [regex]::Match($verh, '#define TPS_VER_MINOR (\d+)').Groups[1].Value
+    $expected = "$major.$minor.$($env:TPS_VER_PATCH)"
+    $vi = (Get-Item (Join-Path $Dir "TabPowerShortcuts.exe")).VersionInfo
+    $numeric = "$($vi.FileMajorPart).$($vi.FileMinorPart).$($vi.FileBuildPart)"
+    $inApp = [string]($lines | Select-Object -First 1)
+    if ($vi.ProductVersion -ne $expected -or $numeric -ne $expected -or
+        $inApp -notmatch [regex]::Escape(" $expected ")) {
+        Write-Host "::error title=version ($name)::expected $expected; file says $($vi.ProductVersion) / $numeric; app says: $inApp"
+        $failed = $true
+    } else {
+        Write-Host "::notice title=version ($name)::$expected"
+    }
+}
+
 Write-Host "== Keyboard end-to-end test ($name)"
 & (Join-Path $Dir "hooktest.exe")
 $code = $LASTEXITCODE

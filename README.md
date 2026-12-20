@@ -15,8 +15,8 @@ hibernate and sleep didn't work properly, but it works on any Windows 10/11 PC.
 
 ## Install
 
-1. Download **`TabPowerShortcuts.exe`** from the [Releases](../../releases) page (or from the
-   latest green run under [Actions](../../actions): open it and download the `TabPowerShortcuts` artifact).
+1. Download the latest **[TabPowerShortcuts.exe](../../releases/latest/download/TabPowerShortcuts.exe)**.
+   Every version, with what changed in it, is on the [Releases](../../releases) page.
 2. Move it to a folder where it can stay, for example `C:\Users\<you>\Apps\`.
 3. Double-click it. The app is not code-signed, so Windows SmartScreen may say
    *"Windows protected your PC"*. Click **More info → Run anyway**.
@@ -170,11 +170,14 @@ any errors.
 Every push is built and tested on GitHub Actions: unit tests, a self-test of the app, and
 an end-to-end keyboard test on a real Windows desktop (`tests/hooktest.c`).
 
-**Publishing a release:** open **Actions → Build and test → Run workflow**, type a version
-such as `v1.0.0` and click **Run workflow**. After the build and the Windows tests pass, the
-release appears on the Releases page with `TabPowerShortcuts.exe` attached. Creating a release
-on GitHub by hand (or pushing a `v…` tag) works too: the workflow then adds the tested `.exe`
-to it.
+**Releases are automatic.** Every push to `main` that changes the app is built, tested on
+Windows and, only if every test passes, published as a new release with
+`TabPowerShortcuts.exe` and a list of the changes since the previous release. Pushes that only
+change documentation (`.md` files) don't make a release.
+
+Releases are numbered `v<major>.<minor>.<N>`, where N is the number of commits on `main`, and
+the `.exe` carries the same version (see its file properties or the About box). To start a new
+major or minor version, change `TPS_VER_MAJOR` / `TPS_VER_MINOR` in `src/version.h`.
 
 ## How it works
 

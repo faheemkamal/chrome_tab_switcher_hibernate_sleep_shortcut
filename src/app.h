@@ -19,13 +19,14 @@
 
 #include <windows.h>
 #include "core.h"
+#include "version.h"
 
 #define APP_NAME    L"Tab & Power Shortcuts"
 /* Menus treat "&" as an accelerator marker; tooltips may too. */
 #define APP_NAME_MENU L"Tab && Power Shortcuts"
 #define APP_NAME_PLAIN L"Tab and Power Shortcuts"
 #define APP_ID      L"TabPowerShortcuts"
-#define APP_VERSION L"1.0.0"
+#define APP_VERSION app_version()   /* "1.0.<patch>", see version.h */
 
 /* Window messages */
 #define WM_TPS_TRAY       (WM_APP + 1)  /* tray icon callback */
@@ -58,6 +59,7 @@ void settings_set_state(const WCHAR *key, int value);
 void settings_hotkey_text(const TpsHotkey *hk, WCHAR *buf, size_t n);
 const WCHAR *settings_action_name(int action);
 void settings_browsers_text(const Settings *s, WCHAR *buf, size_t n);
+const WCHAR *app_version(void);
 
 /* ---------------- hook.c ---------------- */
 typedef struct {

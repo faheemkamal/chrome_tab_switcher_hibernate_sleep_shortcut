@@ -107,6 +107,14 @@ have_dir:
     swprintf(g_log, MAX_PATH, L"%ls\\log.txt", g_dir);
 }
 
+const WCHAR *app_version(void)
+{
+    static WCHAR v[32];
+    if (!v[0])
+        swprintf(v, 32, L"%d.%d.%d", TPS_VER_MAJOR, TPS_VER_MINOR, TPS_VER_PATCH);
+    return v;
+}
+
 const WCHAR *settings_dir(void) { return g_dir; }
 const WCHAR *settings_file(void) { return g_ini; }
 const WCHAR *settings_log_file(void) { return g_log; }

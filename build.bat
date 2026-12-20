@@ -18,9 +18,14 @@ if not exist build mkdir build
 rem /MT links the C runtime statically: no Visual C++ Redistributable needed.
 set "CFLAGS=/nologo /O2 /W3 /MT /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS"
 set "LIBS=user32.lib shell32.lib advapi32.lib powrprof.lib gdi32.lib wtsapi32.lib ole32.lib"
+rem CI sets TPS_VER_PATCH (the number of commits on main) to stamp the version.
+set "VERFLAGS="
+set "RCVERFLAGS="
+if defined TPS_VER_PATCH set "VERFLAGS=/DTPS_VER_PATCH=%TPS_VER_PATCH%"
+if defined TPS_VER_PATCH set "RCVERFLAGS=/d TPS_VER_PATCH=%TPS_VER_PATCH%"
 
-rc /nologo /fo build\app.res res\app.rc || goto fail
-cl %CFLAGS% /Fobuild\ /Febuild\TabPowerShortcuts.exe src\main.c src\settings.c src\hook.c src\power.c src\core.c build\app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO %LIBS% || goto fail
+rc /nologo /i src %RCVERFLAGS% /fo build\app.res res\app.rc || goto fail
+cl %CFLAGS% %VERFLAGS% /Fobuild\ /Febuild\TabPowerShortcuts.exe src\main.c src\settings.c src\hook.c src\power.c src\core.c build\app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO %LIBS% || goto fail
 cl %CFLAGS% /Fobuild\ /Febuild\hooktest.exe tests\hooktest.c src\hook.c src\core.c /link /SUBSYSTEM:CONSOLE user32.lib || goto fail
 cl /nologo /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fobuild\ /Febuild\test_core.exe tests\test_core.c src\core.c || goto fail
 

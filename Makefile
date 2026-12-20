@@ -7,6 +7,9 @@ MINGW_PREFIX ?= x86_64-w64-mingw32-
 WINCC   := $(MINGW_PREFIX)gcc
 WINDRES := $(MINGW_PREFIX)windres
 HOSTCC  ?= cc
+# Patch number of the version (CI passes the number of commits on main)
+VERSION_PATCH ?=
+VERDEF := $(if $(VERSION_PATCH),-DTPS_VER_PATCH=$(VERSION_PATCH))
 
 BUILD := build
 APP   := $(BUILD)/TabPowerShortcuts.exe
@@ -21,7 +24,7 @@ WINLIBS  := -luser32 -lshell32 -ladvapi32 -lpowrprof -lgdi32 -lwtsapi32 -lole32
 WINLDFLAGS := -static -s
 
 APP_SRC := src/main.c src/settings.c src/hook.c src/power.c src/core.c
-HEADERS := src/app.h src/core.h res/resource.h
+HEADERS := src/app.h src/core.h src/version.h res/resource.h
 
 .PHONY: all test clean icons
 
@@ -30,11 +33,11 @@ all: $(APP) $(HOOKTEST) $(CORETEST_WIN)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/app.res.o: res/app.rc res/app.manifest res/app.ico res/paused.ico res/resource.h | $(BUILD)
-	$(WINDRES) -O coff -i res/app.rc -o $@
+$(BUILD)/app.res.o: res/app.rc res/app.manifest res/app.ico res/paused.ico res/resource.h src/version.h | $(BUILD)
+	$(WINDRES) -O coff -I src $(VERDEF) -i res/app.rc -o $@
 
 $(APP): $(APP_SRC) $(HEADERS) $(BUILD)/app.res.o
-	$(WINCC) $(WINFLAGS) -municode -mwindows -o $@ $(APP_SRC) $(BUILD)/app.res.o $(WINLDFLAGS) $(WINLIBS)
+	$(WINCC) $(WINFLAGS) $(VERDEF) -municode -mwindows -o $@ $(APP_SRC) $(BUILD)/app.res.o $(WINLDFLAGS) $(WINLIBS)
 
 $(HOOKTEST): tests/hooktest.c src/hook.c src/core.c $(HEADERS) | $(BUILD)
 	$(WINCC) $(WINFLAGS) -mconsole -o $@ tests/hooktest.c src/hook.c src/core.c $(WINLDFLAGS) -luser32
