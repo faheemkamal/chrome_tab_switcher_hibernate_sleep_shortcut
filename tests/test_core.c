@@ -9,8 +9,10 @@
  * and no key is left stuck down).
  */
 #include "../src/core.h"
+#include "../src/icons.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_failures, g_checks;
@@ -660,6 +662,88 @@ static void test_battery(void)
     CHECK_EQ_INT(tps_badge_style(90, 1), TPS_BADGE_PAUSED);
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Battery ring icon                                                   */
+/* ------------------------------------------------------------------ */
+
+static const unsigned char *ring_px(const unsigned char *bgra, int size, double gx, double gy)
+{
+    /* pixel containing the point (gx, gy) of the 24-unit design grid */
+    int x = (int)(gx * size / 24.0), y = (int)(gy * size / 24.0);
+    return bgra + ((size_t)y * size + x) * 4;
+}
+
+static int is_arc(const unsigned char *q) { return q[3] >= 140; }   /* coloured level */
+static int is_track(const unsigned char *q) { return q[3] < 110; }  /* faint track only */
+
+static void test_ring_icon(void)
+{
+    static const int sizes[] = { 16, 20, 24, 28, 32, 48, 64 };
+    static const int levels[] = { 0, 5, 15, 35, 50, 90, 100 };
+    static unsigned char px[64 * 64 * 4];
+    size_t si, li;
+    int theme, paused;
+
+    CHECK_EQ_INT(tps_parse_battery_look(""), TPS_LOOK_RING);
+    CHECK_EQ_INT(tps_parse_battery_look("Ring"), TPS_LOOK_RING);
+    CHECK_EQ_INT(tps_parse_battery_look(" number"), TPS_LOOK_NUMBER);
+    CHECK_EQ_INT(tps_parse_battery_look("bars"), -1);
+
+    for (si = 0; si < sizeof sizes / sizeof sizes[0]; si++) {
+        int sz = sizes[si], prev_arc = -1;
+        for (li = 0; li < sizeof levels / sizeof levels[0]; li++) {
+            int lv = levels[li];
+            for (theme = 0; theme < 2; theme++) {
+                for (paused = 0; paused < 2; paused++) {
+                    const unsigned char *centre, *top, *right, *bottom, *left;
+                    int i, arc = 0, ok = 1;
+                    memset(px, 0x5A, sizeof px);
+                    tps_draw_ring_icon(px, sz, lv, paused, theme);
+                    centre = ring_px(px, sz, 12, 12);
+                    top = ring_px(px, sz, 12, 2);
+                    right = ring_px(px, sz, 22, 12);
+                    bottom = ring_px(px, sz, 12, 22);
+                    left = ring_px(px, sz, 2, 12);
+
+                    ok &= px[3] == 0 && px[(sz * sz - 1) * 4 + 3] == 0;        /* corners transparent */
+                    ok &= centre[3] == 255;                                    /* solid centre */
+                    if (paused)
+                        ok &= abs(centre[2] - centre[1]) < 25 && abs(centre[1] - centre[0]) < 35; /* grey */
+                    else
+                        ok &= centre[0] > centre[2] + 60 && centre[0] > centre[1] + 30;          /* blue */
+                    /* the arc starts at the top and runs clockwise */
+                    ok &= lv > 0 ? is_arc(top) : is_track(top);
+                    ok &= lv >= 35 ? is_arc(right) : is_track(right);
+                    ok &= lv >= 50 ? is_arc(bottom) : is_track(bottom); /* half full ends at the bottom */
+                    ok &= lv >= 90 ? is_arc(left) : is_track(left);
+                    /* colour of the level */
+                    if (lv > 50)
+                        ok &= top[1] > top[2] + 40;                 /* green */
+                    else if (lv > 20)
+                        ok &= top[2] > top[0] + 120 && top[1] > top[0] + 60; /* amber */
+                    else if (lv > 0)
+                        ok &= top[2] > top[1] + 60;                 /* red */
+                    if (!ok)
+                        printf("  ring icon %dpx %d%% theme %d paused %d looks wrong\n", sz, lv, theme, paused);
+                    CHECK(ok);
+
+                    if (theme == 0 && paused == 0) {
+                        /* more battery, more coloured ring */
+                        for (i = 0; i < sz * sz; i++) {
+                            const unsigned char *q = &px[i * 4];
+                            if (q[3] >= 140 && (q[1] > q[0] + 40 || q[2] > q[0] + 60))
+                                arc++;
+                        }
+                        CHECK(arc >= prev_arc);
+                        prev_arc = arc;
+                    }
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
     test_parse();
@@ -667,6 +751,7 @@ int main(void)
     test_power();
     test_engine();
     test_battery();
+    test_ring_icon();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

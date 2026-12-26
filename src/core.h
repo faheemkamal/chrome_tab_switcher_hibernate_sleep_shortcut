@@ -169,6 +169,11 @@ int tps_name_matches_any(const char *list, const char *name);
  * filter, headsets (audio devices) come first. Returns an index or -1. */
 int tps_pick_battery_device(const TpsBtDevice *devs, int n, const char *filter);
 
+/* Battery icon look ([Battery] Style=) */
+enum { TPS_LOOK_RING = 0, TPS_LOOK_NUMBER };
+/* "ring" or "number" (empty = ring). Returns -1 if not recognised. */
+int tps_parse_battery_look(const char *text);
+
 /* Colour of the battery badge */
 enum { TPS_BADGE_NORMAL = 0, TPS_BADGE_LOW, TPS_BADGE_PAUSED };
 int tps_badge_style(int percent, int paused);

@@ -25,9 +25,9 @@ if defined TPS_VER_PATCH set "VERFLAGS=/DTPS_VER_PATCH=%TPS_VER_PATCH%"
 if defined TPS_VER_PATCH set "RCVERFLAGS=/d TPS_VER_PATCH=%TPS_VER_PATCH%"
 
 rc /nologo /i src %RCVERFLAGS% /fo build\app.res res\app.rc || goto fail
-cl %CFLAGS% %VERFLAGS% /Fobuild\ /Febuild\TabPowerShortcuts.exe src\main.c src\settings.c src\hook.c src\power.c src\core.c src\bluetooth.c src\batteryicon.c build\app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO %LIBS% || goto fail
+cl %CFLAGS% %VERFLAGS% /Fobuild\ /Febuild\TabPowerShortcuts.exe src\main.c src\settings.c src\hook.c src\power.c src\core.c src\bluetooth.c src\batteryicon.c src\icons.c build\app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO %LIBS% || goto fail
 cl %CFLAGS% /Fobuild\ /Febuild\hooktest.exe tests\hooktest.c src\hook.c src\core.c /link /SUBSYSTEM:CONSOLE user32.lib || goto fail
-cl /nologo /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fobuild\ /Febuild\test_core.exe tests\test_core.c src\core.c || goto fail
+cl /nologo /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fobuild\ /Febuild\test_core.exe tests\test_core.c src\core.c src\icons.c || goto fail
 
 echo.
 echo Built build\TabPowerShortcuts.exe

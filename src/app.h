@@ -47,6 +47,7 @@ typedef struct {
     int delay_ms;                  /* wait after the keys are released */
     int battery_icon;              /* show a Bluetooth headset's battery in the icon */
     char battery_device[256];      /* UTF-8 name filter; empty = automatic */
+    int battery_look;              /* TPS_LOOK_RING or TPS_LOOK_NUMBER */
     WCHAR problems[2048];          /* problems found while reading the file */
 } Settings;
 
@@ -85,7 +86,8 @@ void hook_send_keys(const TpsKey *keys, int n);
 int bt_scan(TpsBtDevice *out, int max); /* present Bluetooth devices; returns the count */
 
 /* ---------------- batteryicon.c ---------------- */
-HICON battery_icon_create(int percent, int style, int size);
+/* look: TPS_LOOK_RING or TPS_LOOK_NUMBER; light_taskbar: 1 when Windows uses a light taskbar */
+HICON battery_icon_create(int percent, int paused, int size, int look, int light_taskbar);
 BOOL battery_icon_read(HICON icon, int size, BYTE *bgra); /* size*size*4 bytes, top-down */
 
 /* ---------------- power.c ---------------- */

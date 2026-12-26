@@ -9,7 +9,7 @@ A tiny Windows 10/11 tray app: one small `.exe`, nothing to install, no runtime 
 | **Ctrl + Alt + H** | hibernate |
 | **Ctrl + Alt + S** | sleep |
 
-And while a Bluetooth headset is connected, the tray icon shows its **battery percentage**.
+And while a Bluetooth headset is connected, a **battery ring** around the tray icon shows how full it is.
 
 It was made for a Lenovo IdeaPad Slim 3i (14IRH10) on Windows 11, where AutoHotkey's
 hibernate and sleep didn't work properly, but it works on any Windows 10/11 PC.
@@ -74,15 +74,17 @@ If `powercfg /a` lists **"Standby (S0 Low Power Idle)"**, your PC uses Modern St
 
 ## Headset battery in the tray icon
 
-While a Bluetooth headset (for example a CMF / Nothing neckband) is connected, the tray icon
-turns into its battery percentage:
+While a Bluetooth headset (for example a CMF / Nothing neckband) is connected, a ring appears
+around the app's tray icon. It empties clockwise from the top as the battery drains:
 
-- **blue**: normal
+- **green**: above 50 %
+- **amber**: 21 % to 50 %
 - **red**: 20 % or less
-- **grey**: the shortcuts are paused
 
-Hover over the icon to see the device's name and level; it's also at the top of the tray menu.
-When the headset disconnects, the normal icon comes back.
+The centre of the icon turns grey while the shortcuts are paused, and the ring adapts to a light
+or dark taskbar. Hover over the icon to see the device's name and exact level; it's also at the
+top of the tray menu. When the headset disconnects, the normal icon comes back. Prefer the
+number itself in the icon? Set `Style=number` in the settings.
 
 The number is the one Windows shows under the device in **Settings → Bluetooth & devices**:
 the app reads the same value. So if Windows shows a percentage for your headset there, the app
@@ -142,6 +144,8 @@ Delay=500
 ShowInIcon=1
 ; part of the device's name (comma-separate several); empty = pick automatically
 Device=
+; ring (the app's icon inside a battery ring) or number (the percentage)
+Style=ring
 ```
 
 Shortcuts can use `Ctrl`, `Alt`, `Shift` and `Win` with keys such as `A`–`Z`, `0`–`9`,
@@ -223,7 +227,7 @@ major or minor version, change `TPS_VER_MAJOR` / `TPS_VER_MINOR` in `src/version
 | Shortcut parsing, the tab-switching key logic, power decisions (no Windows code, unit-tested anywhere) | `src/core.c` |
 | Low-level keyboard hook on its own thread | `src/hook.c` |
 | Sleep, hibernate, diagnostics, turning hibernation on | `src/power.c` |
-| Bluetooth battery levels; drawing the battery icon | `src/bluetooth.c`, `src/batteryicon.c` |
+| Bluetooth battery levels; drawing the battery icon | `src/bluetooth.c`, `src/icons.c`, `src/batteryicon.c` |
 | Tray icon, menu, shortcuts, settings | `src/main.c`, `src/settings.c` |
 
 - **Tab switching.** When Chrome is the active window and you press Ctrl+Alt+→, the hook
@@ -241,7 +245,8 @@ major or minor version, change `TPS_VER_MAJOR` / `TPS_VER_MINOR` in `src/version
 - **Headset battery:** Windows keeps the level a Bluetooth headset reports in a device
   property (`{104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2`) on the headset's Hands-Free node. The
   app reads it with CfgMgr32, ties it to the headset's name and "connected" flag through the
-  device's container ID, and draws the number with Windows' own font renderer.
+  device's container ID. The ring icon is drawn by `src/icons.c`, plain C with no Windows code,
+  so its exact pixels are unit-tested on any OS; the number look uses Windows' own font renderer.
 - **Hibernate:** checks `GetPwrCapabilities` (is hibernation on? is the file "full"?), then
   `SetSuspendState(TRUE, …)`.
 

@@ -662,3 +662,15 @@ int tps_badge_style(int percent, int paused)
         return TPS_BADGE_LOW;
     return TPS_BADGE_NORMAL;
 }
+
+int tps_parse_battery_look(const char *text)
+{
+    const char *p = text ? text : "";
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (!*p || ieq(p, "ring") || ieq(p, "circle"))
+        return TPS_LOOK_RING;
+    if (ieq(p, "number") || ieq(p, "percent") || ieq(p, "percentage") || ieq(p, "digits"))
+        return TPS_LOOK_NUMBER;
+    return -1;
+}

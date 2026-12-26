@@ -23,8 +23,8 @@ WINLIBS  := -luser32 -lshell32 -ladvapi32 -lpowrprof -lgdi32 -lwtsapi32 -lole32 
 # -static: no MinGW runtime DLLs needed on the target PC
 WINLDFLAGS := -static -s
 
-APP_SRC := src/main.c src/settings.c src/hook.c src/power.c src/core.c src/bluetooth.c src/batteryicon.c
-HEADERS := src/app.h src/core.h src/version.h res/resource.h
+APP_SRC := src/main.c src/settings.c src/hook.c src/power.c src/core.c src/bluetooth.c src/batteryicon.c src/icons.c
+HEADERS := src/app.h src/core.h src/icons.h src/version.h res/resource.h
 
 .PHONY: all test clean icons
 
@@ -42,11 +42,11 @@ $(APP): $(APP_SRC) $(HEADERS) $(BUILD)/app.res.o
 $(HOOKTEST): tests/hooktest.c src/hook.c src/core.c $(HEADERS) | $(BUILD)
 	$(WINCC) $(WINFLAGS) -mconsole -o $@ tests/hooktest.c src/hook.c src/core.c $(WINLDFLAGS) -luser32
 
-$(CORETEST_WIN): tests/test_core.c src/core.c src/core.h | $(BUILD)
-	$(WINCC) -std=c11 -O2 -Wall -Wextra -o $@ tests/test_core.c src/core.c -static -s
+$(CORETEST_WIN): tests/test_core.c src/core.c src/core.h src/icons.c src/icons.h | $(BUILD)
+	$(WINCC) -std=c11 -O2 -Wall -Wextra -o $@ tests/test_core.c src/core.c src/icons.c -static -s
 
-$(CORETEST): tests/test_core.c src/core.c src/core.h | $(BUILD)
-	$(HOSTCC) -std=c99 -O1 -g -Wall -Wextra -Wpedantic -o $@ tests/test_core.c src/core.c
+$(CORETEST): tests/test_core.c src/core.c src/core.h src/icons.c src/icons.h | $(BUILD)
+	$(HOSTCC) -std=c99 -O1 -g -Wall -Wextra -Wpedantic -o $@ tests/test_core.c src/core.c src/icons.c -lm
 
 test: $(CORETEST)
 	./$(CORETEST)

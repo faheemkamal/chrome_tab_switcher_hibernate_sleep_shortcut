@@ -96,7 +96,8 @@ static HFONT g_mono_font;
 static int g_batt_percent = -1;      /* battery level shown in the icon, -1 = none */
 static WCHAR g_batt_name[128];       /* the device it belongs to */
 static HICON g_batt_icon;            /* icon drawn for that level */
-static int g_batt_icon_key = -1;     /* size/style/level the icon was drawn for */
+static int g_batt_icon_key = -1;     /* size/look/theme/level the icon was drawn for */
+static int g_light_taskbar;          /* Windows uses a light taskbar */
 static volatile LONG g_power_busy, g_hiber_busy;
 static CRITICAL_SECTION g_log_lock;
 static BOOL g_log_ready;
@@ -206,12 +207,12 @@ static HICON current_icon(void)
 {
     if (g_batt_percent >= 0) {
         int size = GetSystemMetrics(SM_CXSMICON);
-        int style = tps_badge_style(g_batt_percent, g_paused);
-        int key = (size << 16) | (style << 8) | g_batt_percent;
+        int key = (size << 16) | (g_set.battery_look << 10) | (g_light_taskbar << 9) | ((g_paused ? 1 : 0) << 8) |
+                  g_batt_percent;
         if (!g_batt_icon || key != g_batt_icon_key) {
             /* The shell keeps its own copy of the icon it shows, so the old
              * handle can go as soon as the new one exists. */
-            HICON icon = battery_icon_create(g_batt_percent, style, size);
+            HICON icon = battery_icon_create(g_batt_percent, g_paused, size, g_set.battery_look, g_light_taskbar);
             if (icon) {
                 if (g_batt_icon)
                     DestroyIcon(g_batt_icon);
@@ -339,6 +340,16 @@ static void battery_refresh(void)
     g_batt_percent = pct;
     lstrcpynW(g_batt_name, name, COUNT_OF(g_batt_name));
     tray_set(NIM_MODIFY);
+}
+
+/* Is the taskbar light? (Settings > Personalization > Colours) */
+static int read_light_taskbar(void)
+{
+    DWORD value = 0, size = sizeof value;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS)
+        return 0; /* dark is the Windows 11 default */
+    return value != 0;
 }
 
 /* Windows needs a moment after a (dis)connect before the values settle. */
@@ -986,6 +997,7 @@ static void on_menu(int id)
         settings_load(&g_set);
         apply_settings();
         battery_refresh();
+        tray_set(NIM_MODIFY); /* Style may have changed */
         if (g_set.problems[0])
             show_settings_problems();
         else
@@ -1061,6 +1073,18 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         } else if (wp == TIMER_BATTERY_SOON) {
             KillTimer(h, TIMER_BATTERY_SOON);
             battery_refresh();
+        }
+        return 0;
+
+    case WM_SETTINGCHANGE:
+        /* the light/dark theme changed: redraw the ring for the new taskbar */
+        if (lp && !lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet")) {
+            int light = read_light_taskbar();
+            if (light != g_light_taskbar) {
+                g_light_taskbar = light;
+                if (g_batt_percent >= 0)
+                    tray_set(NIM_MODIFY);
+            }
         }
         return 0;
 
@@ -1320,22 +1344,54 @@ static int run_selftest(const WCHAR *out_path)
         rep(&r, defaults.battery_icon == 1 && g_set.battery_icon == 1, L"headset battery icon is on by default");
     }
     {
-        /* Draw battery icons the way the tray gets them and check the pixels:
-         * transparent corners, an opaque badge, white digits on a coloured fill. */
+        /* Draw battery icons the way the tray gets them (through a real
+         * HICON) and check the pixels. */
         static const int sizes[] = { 16, 20, 24, 32 };
         static const int values[] = { 5, 42, 100 };
         static BYTE px[32 * 32 * 4];
-        int checked = 0, bad = 0, style;
+        int checked = 0, bad = 0, paused, light;
         size_t si, vi;
         for (si = 0; si < COUNT_OF(sizes); si++) {
             for (vi = 0; vi < COUNT_OF(values); vi++) {
-                for (style = TPS_BADGE_NORMAL; style <= TPS_BADGE_PAUSED; style++) {
+                for (paused = 0; paused < 2; paused++) {
+                    for (light = 0; light < 2; light++) {
+                        int sz = sizes[si], v = values[vi], ok;
+                        const BYTE *centre, *top, *right, *bottom;
+                        HICON icon = battery_icon_create(v, paused, sz, TPS_LOOK_RING, light);
+                        checked++;
+                        if (!icon || !battery_icon_read(icon, sz, px)) {
+                            bad++;
+                            note(&r, L"ring icon %d%% at %dpx could not be drawn", v, sz);
+                            if (icon)
+                                DestroyIcon(icon);
+                            continue;
+                        }
+                        centre = px + ((size_t)(sz / 2) * sz + sz / 2) * 4;
+                        top = px + ((size_t)(2 * sz / 24) * sz + 12 * sz / 24) * 4;
+                        right = px + ((size_t)(12 * sz / 24) * sz + 22 * sz / 24) * 4;
+                        bottom = px + ((size_t)(22 * sz / 24) * sz + 12 * sz / 24) * 4;
+                        ok = px[3] == 0 && centre[3] == 255 &&
+                             (paused ? abs(centre[2] - centre[0]) < 40 : centre[0] > centre[2] + 60) &&
+                             top[3] >= 140 &&                          /* the level starts at the top */
+                             (v >= 35 ? right[3] >= 140 : right[3] < 110) && /* ...and runs clockwise */
+                             (v >= 50 ? bottom[3] >= 140 : bottom[3] < 110);
+                        if (!ok) {
+                            bad++;
+                            note(&r, L"ring icon %d%% at %dpx (paused %d, light %d) looks wrong: corner %d, centre "
+                                     L"%d/%d/%d/%d, top %d, right %d, bottom %d",
+                                 v, sz, paused, light, px[3], centre[2], centre[1], centre[0], centre[3], top[3],
+                                 right[3], bottom[3]);
+                        }
+                        DestroyIcon(icon);
+                    }
+                }
+                {
+                    /* the "number" look */
                     int sz = sizes[si], white = 0, fill = 0, i;
-                    HICON icon = battery_icon_create(values[vi], style, sz);
+                    HICON icon = battery_icon_create(values[vi], 0, sz, TPS_LOOK_NUMBER, 0);
                     checked++;
                     if (!icon || !battery_icon_read(icon, sz, px)) {
                         bad++;
-                        note(&r, L"battery icon %d%% at %dpx could not be drawn", values[vi], sz);
                         if (icon)
                             DestroyIcon(icon);
                         continue;
@@ -1349,11 +1405,10 @@ static int run_selftest(const WCHAR *out_path)
                         else
                             fill++;
                     }
-                    if (px[3] != 0 || px[((sz / 2) * sz + sz / 2) * 4 + 3] != 255 || white < 4 || fill < sz * 2) {
+                    if (px[3] != 0 || white < 4 || fill < sz * 2) {
                         bad++;
-                        note(&r, L"battery icon %d%% style %d at %dpx looks wrong: corner alpha %d, centre alpha %d, "
-                                 L"%d white and %d fill pixels",
-                             values[vi], style, sz, px[3], px[((sz / 2) * sz + sz / 2) * 4 + 3], white, fill);
+                        note(&r, L"number icon %d%% at %dpx looks wrong: %d white, %d fill pixels", values[vi], sz,
+                             white, fill);
                     }
                     DestroyIcon(icon);
                 }
@@ -1391,18 +1446,21 @@ static int run_selftest(const WCHAR *out_path)
 }
 
 /* Writes a sheet of battery icons as raw BGRA ("TPSI", width, height,
- * pixels): rows 16/20/24/28/32 px; columns 7, 42, 85, 100 %, 15 % (low)
- * and 64 % (paused). CI prints it so the drawing can be looked at. */
+ * pixels) for a visual check in CI. Rows: 16/20/24/28/32 px. Columns: ring
+ * for a dark taskbar at 90/50/15 % and paused, the same for a light
+ * taskbar, then the number look at 85 %. */
 static int run_battery_icons(const WCHAR *out_path)
 {
     static const int sizes[] = { 16, 20, 24, 28, 32 };
-    static const int values[] = { 7, 42, 85, 100, 15, 64 };
-    static const int styles[] = { TPS_BADGE_NORMAL, TPS_BADGE_NORMAL, TPS_BADGE_NORMAL, TPS_BADGE_NORMAL,
-                                  TPS_BADGE_LOW, TPS_BADGE_PAUSED };
-    const int cell = 36, w = cell * (int)COUNT_OF(values), h = cell * (int)COUNT_OF(sizes);
+    static const struct { int value, paused, look, light; } cols[] = {
+        { 90, 0, TPS_LOOK_RING, 0 }, { 50, 0, TPS_LOOK_RING, 0 }, { 15, 0, TPS_LOOK_RING, 0 }, { 64, 1, TPS_LOOK_RING, 0 },
+        { 90, 0, TPS_LOOK_RING, 1 }, { 50, 0, TPS_LOOK_RING, 1 }, { 15, 0, TPS_LOOK_RING, 1 }, { 64, 1, TPS_LOOK_RING, 1 },
+        { 85, 0, TPS_LOOK_NUMBER, 0 },
+    };
+    const int cell = 36, w = cell * (int)COUNT_OF(cols), h = cell * (int)COUNT_OF(sizes);
     BYTE *sheet;
     static BYTE px[32 * 32 * 4];
-    size_t si, vi;
+    size_t si, ci;
     HANDLE f;
     DWORD written, dims[2];
     BOOL ok = TRUE;
@@ -1413,14 +1471,14 @@ static int run_battery_icons(const WCHAR *out_path)
     if (!sheet)
         return 1;
     for (si = 0; si < COUNT_OF(sizes); si++) {
-        for (vi = 0; vi < COUNT_OF(values); vi++) {
+        for (ci = 0; ci < COUNT_OF(cols); ci++) {
             int sz = sizes[si], y;
-            HICON icon = battery_icon_create(values[vi], styles[vi], sz);
+            HICON icon = battery_icon_create(cols[ci].value, cols[ci].paused, sz, cols[ci].look, cols[ci].light);
             if (!icon || !battery_icon_read(icon, sz, px)) {
                 ok = FALSE;
             } else {
                 for (y = 0; y < sz; y++)
-                    memcpy(sheet + (((size_t)si * cell + 2 + y) * w + vi * cell + 2) * 4, px + (size_t)y * sz * 4,
+                    memcpy(sheet + (((size_t)si * cell + 2 + y) * w + ci * cell + 2) * 4, px + (size_t)y * sz * 4,
                            (size_t)sz * 4);
             }
             if (icon)
@@ -1484,6 +1542,7 @@ static int run_tray_app(void)
                                                         DEVICE_NOTIFY_WINDOW_HANDLE);
 
     apply_settings();
+    g_light_taskbar = read_light_taskbar();
     battery_refresh();
     SetTimer(g_wnd, TIMER_BATTERY, BATTERY_POLL_MS, NULL);
     show_settings_problems();

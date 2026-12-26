@@ -1,14 +1,16 @@
 /*
- * batteryicon.c - draws the tray icon that shows a battery percentage.
+ * batteryicon.c - makes the tray icon that shows a headset's battery.
  *
- * A rounded square (the same shape and blue as the app icon; red when low,
- * grey while the shortcuts are paused) with the number in white. The
- * square's edges are computed exactly for smooth corners; the digits are
- * drawn by Windows' own font renderer (Segoe UI, greyscale smoothing), so
- * they stay crisp at 16-32 pixels. The font size is picked by measuring
- * the actual ink, so "5", "42" and "100" all fill the icon well.
+ * Two looks ([Battery] Style= in the settings):
+ *  - ring (default): the app's icon inside a ring that empties as the
+ *    battery drains, drawn by icons.c (plain C, tested on any OS);
+ *  - number: the percentage in white on a rounded square (blue; red when
+ *    low; grey while paused). The digits are drawn by Windows' own font
+ *    renderer (Segoe UI, greyscale smoothing) so they stay crisp at 16-32
+ *    pixels, sized by measuring the actual ink.
  */
 #include "app.h"
+#include "icons.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -152,33 +154,50 @@ static void layout_text(const WCHAR *text, int size, BYTE *out)
     free(cov);
 }
 
-HICON battery_icon_create(int percent, int style, int size)
+/* The "number" look: the percentage in white on a rounded square. */
+static void draw_number_badge(BYTE *bgra, int percent, int style, int size)
 {
     WCHAR text[8];
     BYTE *cov;
+    const Gradient *g;
+    int x, y;
+    double r = size * 0.22;
+
+    if (style < 0 || style > TPS_BADGE_PAUSED) style = TPS_BADGE_NORMAL;
+    g = &GRADIENTS[style];
+    swprintf(text, 8, L"%d", percent);
+    memset(bgra, 0, (size_t)size * size * 4);
+    cov = (BYTE *)malloc((size_t)size * size);
+    if (!cov)
+        return;
+    layout_text(text, size, cov);
+    for (y = 0; y < size; y++) {
+        double t = size > 1 ? (double)y / (size - 1) : 0;
+        BYTE *row = bgra + (size_t)y * size * 4;
+        for (x = 0; x < size; x++) {
+            int text_a = cov[y * size + x];
+            int c;
+            for (c = 0; c < 3; c++) {
+                int bg = (int)(g->top[c] + (g->bottom[c] - g->top[c]) * t + 0.5);
+                int v = (bg * (255 - text_a) + 255 * text_a + 127) / 255;
+                row[x * 4 + (2 - c)] = (BYTE)v; /* BGRA */
+            }
+            row[x * 4 + 3] = (BYTE)badge_coverage(x, y, size, r); /* straight alpha */
+        }
+    }
+    free(cov);
+}
+
+/* Turns BGRA pixels (straight alpha) into an icon. */
+static HICON icon_from_bgra(const BYTE *bgra, int size)
+{
     BITMAPINFO bi;
     void *bits = NULL;
     HBITMAP color, mask;
     BYTE *mask_bits;
     ICONINFO ii;
     HICON icon = NULL;
-    const Gradient *g;
     int x, y, stride;
-    double r;
-
-    if (size < 12) size = 12;
-    if (size > 256) size = 256;
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    if (style < 0 || style > TPS_BADGE_PAUSED) style = TPS_BADGE_NORMAL;
-    g = &GRADIENTS[style];
-    r = size * 0.22;
-    swprintf(text, 8, L"%d", percent);
-
-    cov = (BYTE *)malloc((size_t)size * size);
-    if (!cov)
-        return NULL;
-    layout_text(text, size, cov);
 
     ZeroMemory(&bi, sizeof bi);
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -194,27 +213,13 @@ HICON battery_icon_create(int percent, int style, int size)
         if (color)
             DeleteObject(color);
         free(mask_bits);
-        free(cov);
         return NULL;
     }
-
-    for (y = 0; y < size; y++) {
-        double t = size > 1 ? (double)y / (size - 1) : 0;
-        BYTE *row = (BYTE *)bits + (size_t)y * size * 4;
-        for (x = 0; x < size; x++) {
-            int a = badge_coverage(x, y, size, r);
-            int text_a = cov[y * size + x];
-            int c;
-            for (c = 0; c < 3; c++) {
-                int bg = (int)(g->top[c] + (g->bottom[c] - g->top[c]) * t + 0.5);
-                int v = (bg * (255 - text_a) + 255 * text_a + 127) / 255;
-                row[x * 4 + (2 - c)] = (BYTE)v; /* BGRA */
-            }
-            row[x * 4 + 3] = (BYTE)a; /* straight (not premultiplied) alpha */
-            if (a == 0)
-                mask_bits[y * stride + x / 8] |= (BYTE)(0x80 >> (x % 8));
-        }
-    }
+    memcpy(bits, bgra, (size_t)size * size * 4);
+    for (y = 0; y < size; y++)
+        for (x = 0; x < size; x++)
+            if (bgra[((size_t)y * size + x) * 4 + 3] == 0)
+                mask_bits[y * stride + x / 8] |= (BYTE)(0x80 >> (x % 8)); /* transparent */
 
     mask = CreateBitmap(size, size, 1, 1, mask_bits);
     ZeroMemory(&ii, sizeof ii);
@@ -227,7 +232,27 @@ HICON battery_icon_create(int percent, int style, int size)
     if (mask)
         DeleteObject(mask);
     free(mask_bits);
-    free(cov);
+    return icon;
+}
+
+HICON battery_icon_create(int percent, int paused, int size, int look, int light_taskbar)
+{
+    BYTE *px;
+    HICON icon;
+
+    if (size < 12) size = 12;
+    if (size > 256) size = 256;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    px = (BYTE *)malloc((size_t)size * size * 4);
+    if (!px)
+        return NULL;
+    if (look == TPS_LOOK_NUMBER)
+        draw_number_badge(px, percent, tps_badge_style(percent, paused), size);
+    else
+        tps_draw_ring_icon(px, size, percent, paused, light_taskbar);
+    icon = icon_from_bgra(px, size);
+    free(px);
     return icon;
 }
 

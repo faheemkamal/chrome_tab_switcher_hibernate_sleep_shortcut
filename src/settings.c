@@ -68,7 +68,10 @@ static const char BATTERY_SECTION[] =
     "ShowInIcon=1\r\n"
     "; Which device: part of its name, e.g.  Device=CMF  (comma-separate several).\r\n"
     "; Leave empty to pick automatically: a connected headset that reports its battery.\r\n"
-    "Device=\r\n";
+    "Device=\r\n"
+    "; Style: ring (the app's icon inside a ring that empties as the battery drains)\r\n"
+    ";        or number (the percentage).\r\n"
+    "Style=ring\r\n";
 
 /* Default text for each action's shortcut */
 static const char *const DEFAULT_HOTKEY[TPS_ACT_COUNT] = {
@@ -170,6 +173,7 @@ void settings_defaults(Settings *s)
     s->delay_ms = 500;
     s->battery_icon = 1;
     s->battery_device[0] = 0;
+    s->battery_look = TPS_LOOK_RING;
 }
 
 static void write_default_file(void)
@@ -321,6 +325,13 @@ void settings_load(Settings *s)
 
     s->battery_icon = GetPrivateProfileIntW(L"Battery", L"ShowInIcon", 1, g_ini) != 0;
     read_value(L"Battery", L"Device", L"", s->battery_device, sizeof s->battery_device);
+    read_value(L"Battery", L"Style", L"ring", text, sizeof text);
+    s->battery_look = tps_parse_battery_look(text);
+    if (s->battery_look < 0) {
+        MultiByteToWideChar(CP_UTF8, 0, text, -1, wtext, 256);
+        add_problem(s, L"Style=%ls is not ring or number. Using ring.", wtext);
+        s->battery_look = TPS_LOOK_RING;
+    }
 
     if (s->problems[0])
         app_log(L"Settings problems:\n%ls", s->problems);
