@@ -46,7 +46,8 @@ typedef struct {
     int sleep_method;              /* TPS_SLEEP_* */
     int delay_ms;                  /* wait after the keys are released */
     int battery_icon;              /* show a Bluetooth headset's battery in the icon */
-    char battery_device[256];      /* UTF-8 name filter; empty = automatic */
+    char battery_include[512];     /* UTF-8 list: only these devices; empty = automatic (headsets) */
+    char battery_exclude[512];     /* UTF-8 list: never these devices */
     int battery_look;              /* TPS_LOOK_RING or TPS_LOOK_NUMBER */
     WCHAR problems[2048];          /* problems found while reading the file */
 } Settings;
@@ -63,6 +64,9 @@ void settings_hotkey_text(const TpsHotkey *hk, WCHAR *buf, size_t n);
 const WCHAR *settings_action_name(int action);
 void settings_browsers_text(const Settings *s, WCHAR *buf, size_t n);
 int settings_selftest_migration(const WCHAR *path, BOOL utf16);
+/* Saves the [Battery] choices made in the tray menu (drops the old Device= key). */
+void settings_save_battery(int show_in_icon, const char *include, const char *exclude);
+int settings_selftest_battery_lists(const WCHAR *path);
 const WCHAR *app_version(void);
 
 /* ---------------- hook.c ---------------- */

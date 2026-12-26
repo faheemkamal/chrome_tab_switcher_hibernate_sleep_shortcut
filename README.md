@@ -92,10 +92,19 @@ can show it too. If Windows shows none, the headset doesn't send its battery lev
 and no app can read it (some headsets only report it to their phone app).
 
 It updates about every 30 seconds, and within a few seconds of the headset connecting or
-disconnecting. If several connected devices report a battery level, headsets come first; to pick
-one yourself, set `Device=` in the settings (see below), for example `Device=CMF`.
-**Power diagnostics…** lists every Bluetooth device Windows knows, whether it's connected,
-and its battery level.
+disconnecting.
+
+**Which device it shows.** By default only headphones and headsets count: the first connected
+one that reports its battery. A mouse, keyboard, watch or phone is never picked on its own.
+To choose, use **Headset battery** in the tray menu:
+
+- **Show the battery of**: *Automatic*, or one particular device (which can be any kind of
+  device, even a mouse). Picking a device means only that device is ever shown.
+- **Never show**: tick a device to keep it out of the icon for good.
+
+These choices are saved as `Include=` and `Exclude=` in the settings (see below), which you can
+also edit by hand. **Power diagnostics…** lists every Bluetooth device Windows knows: whether it
+counts as a headset, whether it's connected, its battery level and whether it's excluded.
 
 ## How tab switching behaves
 
@@ -110,6 +119,8 @@ and its battery level.
 - **Sleep now** / **Hibernate now**
 - **Pause shortcuts**: turns all four shortcuts off until you untick it (the icon turns grey)
 - **Start with Windows**
+- **Headset battery**: turn the battery icon on or off, pick which device it shows, or hide
+  devices (see [Headset battery in the tray icon](#headset-battery-in-the-tray-icon))
 - **Turn on hibernation…** (only shown when hibernation isn't ready)
 - **Power diagnostics…**: what Windows reports, what the shortcuts will do, your Bluetooth
   devices with their battery levels, and `powercfg /a`
@@ -142,8 +153,11 @@ Delay=500
 [Battery]
 ; show a connected Bluetooth headset's battery in the tray icon: 1 = on, 0 = off
 ShowInIcon=1
-; part of the device's name (comma-separate several); empty = pick automatically
-Device=
+; only these devices (part of the name, comma-separate several; the first listed
+; that is connected wins); empty = automatic: headphones and headsets
+Include=
+; never these devices, e.g.  Exclude=Mouse, Watch
+Exclude=
 ; ring (the app's icon inside a battery ring) or number (the percentage)
 Style=ring
 ```
@@ -184,8 +198,9 @@ it. `powercfg /requests` (as admin) shows what is keeping it awake. Also try `De
 
 **The icon doesn't show my headset's battery.** Check that Windows shows a percentage for it
 in Settings → Bluetooth & devices; if not, the headset doesn't report it to Windows. Then
-open **Power diagnostics…**: under "Bluetooth battery" it lists what the app sees. If another
-connected device is shown instead, set `Device=` to part of your headset's name.
+open **Power diagnostics…**: under "Bluetooth battery" it lists what the app sees. If your
+headset isn't marked "headset" there, or another device is shown instead, pick your headset in
+the tray menu: **Headset battery → Show the battery of**.
 
 **Sleep only turns the screen off.** On Modern Standby PCs that *is* sleep: the PC keeps
 some background activity, like a phone. `powercfg /sleepstudy` shows how deep it slept.

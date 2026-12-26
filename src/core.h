@@ -164,10 +164,24 @@ typedef struct {
  * of name? An empty list matches every name. */
 int tps_name_matches_any(const char *list, const char *name);
 
-/* Which device's battery to show: a connected device with a battery level
- * whose name matches the filter (see tps_name_matches_any). With an empty
- * filter, headsets (audio devices) come first. Returns an index or -1. */
-int tps_pick_battery_device(const TpsBtDevice *devs, int n, const char *filter);
+/* Like tps_name_matches_any, but an empty list matches nothing. */
+int tps_list_hits(const char *list, const char *name);
+/* Has the list no items? */
+int tps_list_is_empty(const char *list);
+/* out = list with name added at the end (commas and semicolons in the name
+ * can't be stored, so its longest part between them is used). Unchanged if
+ * an item already equals it, or if it doesn't fit. out must not be list. */
+void tps_list_add(const char *list, const char *name, char *out, size_t outlen);
+/* out = list without the items that are part of name, so that name no
+ * longer matches. out must not be list. */
+void tps_list_remove_hits(const char *list, const char *name, char *out, size_t outlen);
+
+/* Which device's battery to show. Only connected devices with a level
+ * count, and never one that the exclude list hits. With an include list,
+ * the first item that such a device matches wins, whatever kind of device
+ * it is; without one, the first connected headset (audio device). Returns
+ * an index into devs, or -1. */
+int tps_pick_battery_device(const TpsBtDevice *devs, int n, const char *include, const char *exclude);
 
 /* Battery icon look ([Battery] Style=) */
 enum { TPS_LOOK_RING = 0, TPS_LOOK_NUMBER };

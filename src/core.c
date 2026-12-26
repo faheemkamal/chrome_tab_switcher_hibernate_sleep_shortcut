@@ -640,18 +640,169 @@ int tps_name_matches_any(const char *list, const char *name)
     return !m.any_item; /* empty list: everything matches */
 }
 
-int tps_pick_battery_device(const TpsBtDevice *d, int n, const char *filter)
+static int item_exists(const char *s, size_t len, void *ctx)
 {
-    int i, best = -1;
-    for (i = 0; i < n; i++) {
-        if (d[i].connected != 1 || d[i].battery < 0 || d[i].battery > 100)
-            continue; /* disconnected devices keep a stale level */
-        if (!tps_name_matches_any(filter, d[i].name))
-            continue;
-        if (best < 0 || (d[i].is_audio && !d[best].is_audio))
-            best = i;
+    (void)s;
+    (void)len;
+    *(int *)ctx = 1;
+    return 1;
+}
+
+int tps_list_is_empty(const char *list)
+{
+    int any = 0;
+    for_each_item(list, item_exists, &any);
+    return !any;
+}
+
+int tps_list_hits(const char *list, const char *name)
+{
+    return !tps_list_is_empty(list) && tps_name_matches_any(list, name);
+}
+
+typedef struct {
+    char *out;
+    size_t outlen, used;
+    int overflow;
+    const char *name;   /* add: the name being added; remove: the name to stop matching */
+    size_t name_len;
+    int found;
+} JoinCtx;
+
+static void join_append(JoinCtx *j, const char *s, size_t len)
+{
+    size_t need = (j->used ? 2 : 0) + len;
+    if (j->used + need + 1 > j->outlen) {
+        j->overflow = 1;
+        return;
     }
-    return best;
+    if (j->used) {
+        memcpy(j->out + j->used, ", ", 2);
+        j->used += 2;
+    }
+    memcpy(j->out + j->used, s, len);
+    j->used += len;
+    j->out[j->used] = '\0';
+}
+
+static int keep_and_find(const char *s, size_t len, void *ctx)
+{
+    JoinCtx *j = (JoinCtx *)ctx;
+    if (ieq_n(s, len, j->name, j->name_len))
+        j->found = 1;
+    join_append(j, s, len);
+    return 0;
+}
+
+static int keep_unless_hit(const char *s, size_t len, void *ctx)
+{
+    JoinCtx *j = (JoinCtx *)ctx;
+    if (!icontains(j->name, j->name_len, s, len))
+        join_append(j, s, len);
+    return 0;
+}
+
+static void copy_list(const char *list, char *out, size_t outlen)
+{
+    if (outlen)
+        snprintf(out, outlen, "%s", list ? list : "");
+}
+
+void tps_list_add(const char *list, const char *name, char *out, size_t outlen)
+{
+    JoinCtx j;
+    const char *p = name ? name : "", *best = p;
+    size_t best_len = 0;
+
+    if (!outlen)
+        return;
+    /* the longest part of the name between separators, trimmed */
+    while (*p) {
+        const char *s, *e;
+        while (*p == ',' || *p == ';' || *p == ' ' || *p == '\t')
+            p++;
+        s = p;
+        while (*p && *p != ',' && *p != ';')
+            p++;
+        e = p;
+        while (e > s && (e[-1] == ' ' || e[-1] == '\t'))
+            e--;
+        if ((size_t)(e - s) > best_len) {
+            best = s;
+            best_len = (size_t)(e - s);
+        }
+    }
+    out[0] = '\0';
+    memset(&j, 0, sizeof j);
+    j.out = out;
+    j.outlen = outlen;
+    j.name = best;
+    j.name_len = best_len;
+    for_each_item(list, keep_and_find, &j);
+    if (best_len && !j.found)
+        join_append(&j, best, best_len);
+    if (j.overflow)
+        copy_list(list, out, outlen);
+}
+
+void tps_list_remove_hits(const char *list, const char *name, char *out, size_t outlen)
+{
+    JoinCtx j;
+    if (!outlen)
+        return;
+    out[0] = '\0';
+    memset(&j, 0, sizeof j);
+    j.out = out;
+    j.outlen = outlen;
+    j.name = name ? name : "";
+    j.name_len = strlen(j.name);
+    for_each_item(list, keep_unless_hit, &j);
+    if (j.overflow)
+        copy_list(list, out, outlen);
+}
+
+static int usable_device(const TpsBtDevice *d, const char *exclude)
+{
+    /* disconnected devices keep a stale level, so they never count */
+    return d->connected == 1 && d->battery >= 0 && d->battery <= 100 && !tps_list_hits(exclude, d->name);
+}
+
+typedef struct {
+    const TpsBtDevice *devs;
+    int n;
+    const char *exclude;
+    int result;
+} PickCtx;
+
+static int pick_for_item(const char *s, size_t len, void *ctx)
+{
+    PickCtx *p = (PickCtx *)ctx;
+    int i;
+    for (i = 0; i < p->n; i++) {
+        if (usable_device(&p->devs[i], p->exclude) && icontains(p->devs[i].name, strlen(p->devs[i].name), s, len)) {
+            p->result = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int tps_pick_battery_device(const TpsBtDevice *d, int n, const char *include, const char *exclude)
+{
+    int i;
+    if (!tps_list_is_empty(include)) {
+        PickCtx p;
+        p.devs = d;
+        p.n = n;
+        p.exclude = exclude;
+        p.result = -1;
+        for_each_item(include, pick_for_item, &p); /* the first listed item wins */
+        return p.result;
+    }
+    for (i = 0; i < n; i++)
+        if (usable_device(&d[i], exclude) && d[i].is_audio)
+            return i; /* automatic: headphones and headsets only */
+    return -1;
 }
 
 int tps_badge_style(int percent, int paused)

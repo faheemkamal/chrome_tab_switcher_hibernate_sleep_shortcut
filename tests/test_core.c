@@ -624,34 +624,84 @@ static void test_battery(void)
     CHECK(!tps_name_matches_any("Neckband Pro Max", "CMF Neckband Pro"));
 
     /* nothing connected / nothing with a level */
-    CHECK_EQ_INT(tps_pick_battery_device(d, 0, ""), -1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 0, "", ""), -1);
     d[0] = bt("CMF Neckband Pro", 0, 80, 1);   /* paired, not connected: stale level */
     d[1] = bt("Phone", 1, -1, 0);              /* connected, no level */
     d[2] = bt("Speaker", -1, 50, 1);           /* connection unknown */
-    CHECK_EQ_INT(tps_pick_battery_device(d, 3, ""), -1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "", ""), -1);
 
     /* the neckband connects */
     d[0].connected = 1;
-    CHECK_EQ_INT(tps_pick_battery_device(d, 3, ""), 0);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "cmf"), 0);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "sony"), -1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "", ""), 0);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "cmf", ""), 0);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "sony", ""), -1);
 
     /* a connected mouse with a level comes first in the list: headsets win */
     d[0] = bt("BT Mouse", 1, 60, 0);
     d[1] = bt("CMF Neckband Pro", 1, 35, 1);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 2, ""), 1);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 2, "mouse"), 0);
-    /* only non-audio devices: still shown when no filter */
-    CHECK_EQ_INT(tps_pick_battery_device(d, 1, ""), 0);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 2, "", ""), 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 2, "mouse", ""), 0);
+    /* only a connected mouse: automatic shows headsets only, so nothing */
+    CHECK_EQ_INT(tps_pick_battery_device(d, 1, "", ""), -1);
     /* two headsets: the first one */
     d[2] = bt("Other Buds", 1, 90, 1);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 3, ""), 1);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "buds"), 2);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "", ""), 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "buds", ""), 2);
 
     /* out-of-range levels are ignored */
     d[0] = bt("Weird", 1, 101, 1);
     d[1] = bt("CMF Neckband Pro", 1, 0, 1);
-    CHECK_EQ_INT(tps_pick_battery_device(d, 2, ""), 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 2, "", ""), 1);
+
+    /* include / exclude */
+    {
+        TpsBtDevice e[4];
+        char out[256];
+        e[0] = bt("MX Mouse", 1, 60, 0);
+        e[1] = bt("Galaxy Watch", 1, 80, 0);
+        e[2] = bt("CMF Neckband Pro", 1, 35, 1);
+        e[3] = bt("Old Buds", 0, 90, 1);                 /* paired but not connected */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "", ""), 2);              /* automatic: the headset */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "", "cmf"), -1);          /* ...unless excluded */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "watch", ""), 1);         /* include any kind of device */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "CMF, Mouse", ""), 2);    /* first listed wins */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "Mouse, CMF", ""), 0);
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "Old Buds", ""), -1);     /* not connected: nothing */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "Old Buds, cmf", ""), 2); /* ...so the next one */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "cmf", "cmf"), -1);       /* exclude beats include */
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, "mouse, cmf", "MOUSE"), 2);
+        CHECK_EQ_INT(tps_pick_battery_device(e, 4, " , ", " ; "), 2);        /* blank lists = empty */
+
+        CHECK(tps_list_is_empty(""));
+        CHECK(tps_list_is_empty(NULL));
+        CHECK(tps_list_is_empty(" , ;"));
+        CHECK(!tps_list_is_empty("x"));
+        CHECK(!tps_list_hits("", "MX Mouse"));
+        CHECK(tps_list_hits("watch, mouse", "MX Mouse"));
+        CHECK(!tps_list_hits("watch", "MX Mouse"));
+
+        tps_list_add("", "MX Mouse", out, sizeof out);
+        CHECK_EQ_STR(out, "MX Mouse");
+        tps_list_add("Galaxy Watch", "MX Mouse", out, sizeof out);
+        CHECK_EQ_STR(out, "Galaxy Watch, MX Mouse");
+        tps_list_add("galaxy watch;mx mouse", "MX Mouse", out, sizeof out); /* already there */
+        CHECK_EQ_STR(out, "galaxy watch, mx mouse");
+        tps_list_add("A", "Buds, Pro Edition", out, sizeof out); /* separators can't be stored */
+        CHECK_EQ_STR(out, "A, Pro Edition");
+        CHECK(tps_list_hits(out, "Buds, Pro Edition"));
+        tps_list_add("A", "", out, sizeof out);
+        CHECK_EQ_STR(out, "A");
+        tps_list_add("Long", "Name That Does Not Fit", out, 12); /* no room: unchanged */
+        CHECK_EQ_STR(out, "Long");
+
+        tps_list_remove_hits("Galaxy Watch, mouse, CMF", "MX Mouse", out, sizeof out);
+        CHECK_EQ_STR(out, "Galaxy Watch, CMF");
+        CHECK(!tps_list_hits(out, "MX Mouse"));
+        tps_list_remove_hits("mouse", "MX Mouse", out, sizeof out);
+        CHECK_EQ_STR(out, "");
+        tps_list_remove_hits("Galaxy Watch", "MX Mouse", out, sizeof out);
+        CHECK_EQ_STR(out, "Galaxy Watch");
+    }
 
     /* badge colours */
     CHECK_EQ_INT(tps_badge_style(100, 0), TPS_BADGE_NORMAL);

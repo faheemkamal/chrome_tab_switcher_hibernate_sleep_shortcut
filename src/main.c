@@ -61,6 +61,13 @@ enum {
 };
 
 #define TRAY_ID 1
+/* "Headset battery" submenu */
+#define IDM_BATT_SHOW 200
+#define IDM_BATT_AUTO 201
+#define IDM_BATT_PICK 300   /* + index into g_menu_devs */
+#define IDM_BATT_HIDE 400   /* + index into g_menu_devs */
+#define IDM_BATT_UNHIDE 500 /* + index into g_menu_hidden */
+#define MAX_HIDDEN 16
 #define TIMER_TRAY_RETRY 1
 #define TIMER_BATTERY 2       /* regular battery check */
 #define TIMER_BATTERY_SOON 3  /* one-off check shortly after a device change */
@@ -98,6 +105,10 @@ static WCHAR g_batt_name[128];       /* the device it belongs to */
 static HICON g_batt_icon;            /* icon drawn for that level */
 static int g_batt_icon_key = -1;     /* size/look/theme/level the icon was drawn for */
 static int g_light_taskbar;          /* Windows uses a light taskbar */
+static TpsBtDevice g_menu_devs[BT_MAX_DEVICES]; /* devices listed in the last battery menu */
+static int g_menu_ndevs;
+static char g_menu_hidden[MAX_HIDDEN][128];     /* Exclude items matching none of them */
+static int g_menu_nhidden;
 static volatile LONG g_power_busy, g_hiber_busy;
 static CRITICAL_SECTION g_log_lock;
 static BOOL g_log_ready;
@@ -319,7 +330,7 @@ static void battery_refresh(void)
 
     if (g_set.battery_icon && !g_one_shot) {
         int n = bt_scan(devs, BT_MAX_DEVICES);
-        int pick = tps_pick_battery_device(devs, n, g_set.battery_device);
+        int pick = tps_pick_battery_device(devs, n, g_set.battery_include, g_set.battery_exclude);
         if (pick >= 0) {
             pct = devs[pick].battery;
             if (!MultiByteToWideChar(CP_UTF8, 0, devs[pick].name, -1, name, COUNT_OF(name)))
@@ -906,6 +917,135 @@ static void append_info_item(HMENU m, int action)
     AppendMenuW(m, MF_STRING | MF_GRAYED, IDM_NONE, text);
 }
 
+static void append_radio(HMENU menu, UINT id, const WCHAR *text, BOOL checked)
+{
+    MENUITEMINFOW mii;
+    ZeroMemory(&mii, sizeof mii);
+    mii.cbSize = sizeof mii;
+    mii.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING;
+    mii.fType = MFT_STRING | MFT_RADIOCHECK;
+    mii.fState = checked ? MFS_CHECKED : MFS_UNCHECKED;
+    mii.wID = id;
+    mii.dwTypeData = (LPWSTR)text;
+    InsertMenuItemW(menu, (UINT)GetMenuItemCount(menu), TRUE, &mii);
+}
+
+/* "Headset battery": which device the icon shows, and which it never shows. */
+static void append_battery_menu(HMENU m)
+{
+    HMENU sub = CreatePopupMenu();
+    TpsBtDevice devs[BT_MAX_DEVICES];
+    BOOL automatic = tps_list_is_empty(g_set.battery_include);
+    WCHAR wide[128], esc[260], text[320];
+    char items[sizeof g_set.battery_exclude], *item, *next;
+    int n, i;
+
+    if (!sub)
+        return;
+    /* devices that report a battery level, plus any named in the lists */
+    n = bt_scan(devs, BT_MAX_DEVICES);
+    g_menu_ndevs = 0;
+    for (i = 0; i < n; i++)
+        if (devs[i].name[0] && (devs[i].battery >= 0 || tps_list_hits(g_set.battery_include, devs[i].name) ||
+                                tps_list_hits(g_set.battery_exclude, devs[i].name)))
+            g_menu_devs[g_menu_ndevs++] = devs[i];
+
+    AppendMenuW(sub, MF_STRING | (g_set.battery_icon ? MF_CHECKED : 0), IDM_BATT_SHOW, L"Show the battery in the tray icon");
+    AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(sub, MF_STRING | MF_GRAYED, IDM_NONE, L"Show the battery of");
+    append_radio(sub, IDM_BATT_AUTO, L"Automatic: headphones and headsets", automatic);
+    for (i = 0; i < g_menu_ndevs; i++) {
+        const TpsBtDevice *d = &g_menu_devs[i];
+        if (!MultiByteToWideChar(CP_UTF8, 0, d->name, -1, wide, COUNT_OF(wide)))
+            wide[0] = 0;
+        menu_escape(wide, esc, COUNT_OF(esc));
+        if (d->connected == 1 && d->battery >= 0)
+            swprintf(text, COUNT_OF(text), L"%ls\t%d%%", esc, d->battery);
+        else
+            swprintf(text, COUNT_OF(text), L"%ls\tnot connected", esc);
+        append_radio(sub, IDM_BATT_PICK + i, text, !automatic && tps_list_hits(g_set.battery_include, d->name));
+    }
+    if (g_menu_ndevs == 0)
+        AppendMenuW(sub, MF_STRING | MF_GRAYED, IDM_NONE, L"No Bluetooth device reports a battery level yet");
+
+    AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(sub, MF_STRING | MF_GRAYED, IDM_NONE, L"Never show");
+    for (i = 0; i < g_menu_ndevs; i++) {
+        if (!MultiByteToWideChar(CP_UTF8, 0, g_menu_devs[i].name, -1, wide, COUNT_OF(wide)))
+            wide[0] = 0;
+        menu_escape(wide, esc, COUNT_OF(esc));
+        AppendMenuW(sub, MF_STRING | (tps_list_hits(g_set.battery_exclude, g_menu_devs[i].name) ? MF_CHECKED : 0),
+                    IDM_BATT_HIDE + i, esc);
+    }
+    /* Exclude entries that match none of the devices above (e.g. typed by hand) */
+    g_menu_nhidden = 0;
+    lstrcpynA(items, g_set.battery_exclude, (int)sizeof items);
+    for (item = items; item && *item && g_menu_nhidden < MAX_HIDDEN; item = next) {
+        char *end;
+        BOOL matches = FALSE;
+        next = strpbrk(item, ",;");
+        if (next)
+            *next++ = 0;
+        while (*item == ' ' || *item == '\t')
+            item++;
+        end = item + strlen(item);
+        while (end > item && (end[-1] == ' ' || end[-1] == '\t'))
+            *--end = 0;
+        if (!*item)
+            continue;
+        for (i = 0; i < g_menu_ndevs && !matches; i++)
+            matches = tps_list_hits(item, g_menu_devs[i].name);
+        if (matches)
+            continue;
+        lstrcpynA(g_menu_hidden[g_menu_nhidden], item, (int)sizeof g_menu_hidden[0]);
+        if (!MultiByteToWideChar(CP_UTF8, 0, item, -1, wide, COUNT_OF(wide)))
+            wide[0] = 0;
+        menu_escape(wide, esc, COUNT_OF(esc));
+        AppendMenuW(sub, MF_STRING | MF_CHECKED, IDM_BATT_UNHIDE + g_menu_nhidden, esc);
+        g_menu_nhidden++;
+    }
+    AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(sub, MF_STRING, IDM_EDIT_SETTINGS, L"Edit settings...");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Headset battery");
+}
+
+static void battery_menu_command(int id)
+{
+    char include[sizeof g_set.battery_include], exclude[sizeof g_set.battery_exclude];
+    int show = g_set.battery_icon;
+
+    lstrcpynA(include, g_set.battery_include, (int)sizeof include);
+    lstrcpynA(exclude, g_set.battery_exclude, (int)sizeof exclude);
+    if (id == IDM_BATT_SHOW) {
+        show = !show;
+    } else if (id == IDM_BATT_AUTO) {
+        include[0] = 0;
+    } else if (id >= IDM_BATT_PICK && id < IDM_BATT_PICK + g_menu_ndevs) {
+        /* only this device; and it can't be hidden at the same time */
+        const char *name = g_menu_devs[id - IDM_BATT_PICK].name;
+        tps_list_add("", name, include, sizeof include);
+        tps_list_remove_hits(g_set.battery_exclude, name, exclude, sizeof exclude);
+        show = 1;
+    } else if (id >= IDM_BATT_HIDE && id < IDM_BATT_HIDE + g_menu_ndevs) {
+        const char *name = g_menu_devs[id - IDM_BATT_HIDE].name;
+        if (tps_list_hits(g_set.battery_exclude, name)) {
+            tps_list_remove_hits(g_set.battery_exclude, name, exclude, sizeof exclude);
+        } else {
+            tps_list_add(g_set.battery_exclude, name, exclude, sizeof exclude);
+            tps_list_remove_hits(g_set.battery_include, name, include, sizeof include);
+        }
+    } else if (id >= IDM_BATT_UNHIDE && id < IDM_BATT_UNHIDE + g_menu_nhidden) {
+        tps_list_remove_hits(g_set.battery_exclude, g_menu_hidden[id - IDM_BATT_UNHIDE], exclude, sizeof exclude);
+    } else {
+        return;
+    }
+    settings_save_battery(show, include, exclude);
+    settings_load(&g_set);
+    app_log(L"Headset battery settings changed from the tray menu");
+    battery_refresh();
+    tray_set(NIM_MODIFY);
+}
+
 static void show_menu(int x, int y)
 {
     HMENU m = CreatePopupMenu();
@@ -939,6 +1079,7 @@ static void show_menu(int x, int y)
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING | (g_paused ? MF_CHECKED : 0), IDM_PAUSE, L"Pause shortcuts");
     AppendMenuW(m, MF_STRING | (autostart_enabled() ? MF_CHECKED : 0), IDM_AUTOSTART, L"Start with Windows");
+    append_battery_menu(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     power_get_caps(&caps);
     if (tps_check_hibernate(&caps) != TPS_HIB_OK)
@@ -959,6 +1100,10 @@ static void show_menu(int x, int y)
 static void on_menu(int id)
 {
     TpsPowerCaps caps;
+    if (id >= IDM_BATT_SHOW) {
+        battery_menu_command(id);
+        return;
+    }
     switch (id) {
     case IDM_SLEEP_NOW:
         start_power(TPS_ACT_SLEEP, 0, g_set.delay_ms > 1000 ? g_set.delay_ms : 1000);
@@ -1426,6 +1571,9 @@ static int run_selftest(const WCHAR *out_path)
         wide = settings_selftest_migration(path, TRUE);
         rep(&r, plain == 1, L"old settings file gets the [Battery] section exactly once (%d)", plain);
         rep(&r, wide == 1, L"... also when the file was saved as UTF-16 (%d)", wide);
+        swprintf(path, MAX_PATH, L"%lstps-battery-lists-test.ini", tmp_dir);
+        rep(&r, settings_selftest_battery_lists(path),
+            L"headset battery Include/Exclude save and load (an old Device= counts as Include)");
     }
 
     diag = power_diagnostics(&g_set);

@@ -536,13 +536,17 @@ WCHAR *power_diagnostics(const Settings *s)
     /* Bluetooth battery: what the tray icon can show */
     {
         TpsBtDevice devs[BT_MAX_DEVICES];
-        WCHAR filter[256], name[128];
+        WCHAR include[512], exclude[512], name[128];
         int n = bt_scan(devs, BT_MAX_DEVICES), i;
-        int pick = tps_pick_battery_device(devs, n, s->battery_device);
-        if (!MultiByteToWideChar(CP_UTF8, 0, s->battery_device, -1, filter, 256))
-            filter[0] = 0;
-        wb_printf(&b, L"\r\nBluetooth battery (tray icon: %ls; Device=%ls)\r\n",
-                  s->battery_icon ? L"on" : L"off", filter[0] ? filter : L"automatic");
+        int pick = tps_pick_battery_device(devs, n, s->battery_include, s->battery_exclude);
+        if (!MultiByteToWideChar(CP_UTF8, 0, s->battery_include, -1, include, 512))
+            include[0] = 0;
+        if (!MultiByteToWideChar(CP_UTF8, 0, s->battery_exclude, -1, exclude, 512))
+            exclude[0] = 0;
+        wb_printf(&b, L"\r\nBluetooth battery (tray icon: %ls)\r\n", s->battery_icon ? L"on" : L"off");
+        wb_printf(&b, L"  Include: %ls\r\n  Exclude: %ls\r\n",
+                  tps_list_is_empty(s->battery_include) ? L"(automatic: headphones and headsets)" : include,
+                  tps_list_is_empty(s->battery_exclude) ? L"(none)" : exclude);
         if (n == 0)
             wb_printf(&b, L"  No Bluetooth devices found.\r\n");
         for (i = 0; i < n; i++) {
@@ -555,9 +559,10 @@ WCHAR *power_diagnostics(const Settings *s)
                 swprintf(level, 64, L"battery %d%%", devs[i].battery);
             else
                 swprintf(level, 64, L"last known %d%%", devs[i].battery);
-            wb_printf(&b, L"  %-32.32ls %-14ls %ls%ls\r\n", name,
+            wb_printf(&b, L"  %-30.30ls %-8ls %-14ls %ls%ls%ls\r\n", name, devs[i].is_audio ? L"headset" : L"other",
                       devs[i].connected == 1 ? L"connected" : devs[i].connected == 0 ? L"not connected" : L"state unknown",
-                      level, (i == pick && s->battery_icon) ? L"   <- shown in the tray icon" : L"");
+                      level, tps_list_hits(s->battery_exclude, devs[i].name) ? L"   (excluded)" : L"",
+                      (i == pick && s->battery_icon) ? L"   <- shown in the tray icon" : L"");
         }
         wb_printf(&b, L"  (A connected headset showing \"no battery level\" doesn't send one to Windows:\r\n"
                       L"   Settings > Bluetooth & devices won't show a percentage for it either.)\r\n");

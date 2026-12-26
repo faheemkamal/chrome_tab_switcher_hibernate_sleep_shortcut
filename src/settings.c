@@ -66,9 +66,14 @@ static const char BATTERY_SECTION[] =
     "; the same percentage Windows shows in Settings > Bluetooth & devices.\r\n"
     "; 1 = on, 0 = off.\r\n"
     "ShowInIcon=1\r\n"
-    "; Which device: part of its name, e.g.  Device=CMF  (comma-separate several).\r\n"
-    "; Leave empty to pick automatically: a connected headset that reports its battery.\r\n"
-    "Device=\r\n"
+    "; Which device: by default the first connected headphones or headset that\r\n"
+    "; reports its battery. The tray menu's \"Headset battery\" lets you pick another\r\n"
+    "; device or hide one; it saves the two lines below. By hand: part of a\r\n"
+    "; device's name, comma-separate several, for example\r\n"
+    ";   Include=CMF             only these devices (the first one listed wins)\r\n"
+    ";   Exclude=Mouse, Watch    never these devices\r\n"
+    "Include=\r\n"
+    "Exclude=\r\n"
     "; Style: ring (the app's icon inside a ring that empties as the battery drains)\r\n"
     ";        or number (the percentage).\r\n"
     "Style=ring\r\n";
@@ -172,7 +177,8 @@ void settings_defaults(Settings *s)
     s->sleep_method = TPS_SLEEP_AUTO;
     s->delay_ms = 500;
     s->battery_icon = 1;
-    s->battery_device[0] = 0;
+    s->battery_include[0] = 0;
+    s->battery_exclude[0] = 0;
     s->battery_look = TPS_LOOK_RING;
 }
 
@@ -324,7 +330,11 @@ void settings_load(Settings *s)
         s->delay_ms = 10000;
 
     s->battery_icon = GetPrivateProfileIntW(L"Battery", L"ShowInIcon", 1, g_ini) != 0;
-    read_value(L"Battery", L"Device", L"", s->battery_device, sizeof s->battery_device);
+    /* Include=, or Device= as version 1.1.5 called it */
+    read_value(L"Battery", L"Include", L"\x7F", s->battery_include, sizeof s->battery_include);
+    if (!strcmp(s->battery_include, "\x7F"))
+        read_value(L"Battery", L"Device", L"", s->battery_include, sizeof s->battery_include);
+    read_value(L"Battery", L"Exclude", L"", s->battery_exclude, sizeof s->battery_exclude);
     read_value(L"Battery", L"Style", L"ring", text, sizeof text);
     s->battery_look = tps_parse_battery_look(text);
     if (s->battery_look < 0) {
@@ -396,6 +406,62 @@ int settings_selftest_migration(const WCHAR *path, BOOL utf16)
     if (lstrcmpW(next, L"Ctrl+Alt+Right") != 0 || tmp.battery_icon != 1)
         return -1;
     return count;
+}
+
+static void write_utf8_value(const WCHAR *section, const WCHAR *key, const char *value)
+{
+    WCHAR w[1024];
+    if (!MultiByteToWideChar(CP_UTF8, 0, value ? value : "", -1, w, 1024))
+        w[0] = 0;
+    w[1023] = 0;
+    WritePrivateProfileStringW(section, key, w, g_ini);
+}
+
+void settings_save_battery(int show_in_icon, const char *include, const char *exclude)
+{
+    WritePrivateProfileStringW(L"Battery", L"ShowInIcon", show_in_icon ? L"1" : L"0", g_ini);
+    write_utf8_value(L"Battery", L"Include", include);
+    write_utf8_value(L"Battery", L"Exclude", exclude);
+    WritePrivateProfileStringW(L"Battery", L"Device", NULL, g_ini); /* replaced by Include */
+}
+
+/* Self-test: an old Device= is read as Include, and the tray menu's saves
+ * round-trip. Returns 1 if all is well. */
+int settings_selftest_battery_lists(const WCHAR *path)
+{
+    static const char OLD[] = "[Battery]\r\nShowInIcon=1\r\nDevice=CMF\r\n";
+    WCHAR saved[MAX_PATH], device[16];
+    Settings t;
+    HANDLE f;
+    DWORD written;
+    int ok = 1;
+
+    lstrcpynW(saved, g_ini, MAX_PATH);
+    lstrcpynW(g_ini, path, MAX_PATH);
+    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        lstrcpynW(g_ini, saved, MAX_PATH);
+        return 0;
+    }
+    WriteFile(f, OLD, (DWORD)(sizeof OLD - 1), &written, NULL);
+    CloseHandle(f);
+
+    settings_load(&t);
+    ok &= strcmp(t.battery_include, "CMF") == 0 && t.battery_exclude[0] == 0 && t.battery_icon == 1;
+
+    settings_save_battery(1, "Nothing Ear", "MX Mouse, Galaxy Watch");
+    settings_load(&t);
+    GetPrivateProfileStringW(L"Battery", L"Device", L"gone", device, 16, path);
+    ok &= strcmp(t.battery_include, "Nothing Ear") == 0 && strcmp(t.battery_exclude, "MX Mouse, Galaxy Watch") == 0 &&
+          lstrcmpW(device, L"gone") == 0;
+
+    settings_save_battery(0, "", "MX Mouse");
+    settings_load(&t);
+    ok &= t.battery_icon == 0 && t.battery_include[0] == 0 && strcmp(t.battery_exclude, "MX Mouse") == 0;
+
+    DeleteFileW(path);
+    lstrcpynW(g_ini, saved, MAX_PATH);
+    return ok;
 }
 
 int settings_get_state(const WCHAR *key, int def)
