@@ -9,12 +9,14 @@
  *   --sleep / --hibernate   do it once and exit (for desktop shortcuts)
  *   --diagnose [file]       write the power diagnostics to a file and exit
  *   --selftest [file]       non-destructive checks (used by CI)
+ *   --battery-icons file    draw sample battery icons into a file (used by CI)
  */
 #include "app.h"
 
 #include <shellapi.h>
 #include <wtsapi32.h>
 #include <powrprof.h>
+#include <dbt.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +25,9 @@
 
 #include "../res/resource.h"
 
+#ifndef DBT_DEVNODES_CHANGED
+#define DBT_DEVNODES_CHANGED 0x0007
+#endif
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
 #endif
@@ -57,6 +62,9 @@ enum {
 
 #define TRAY_ID 1
 #define TIMER_TRAY_RETRY 1
+#define TIMER_BATTERY 2       /* regular battery check */
+#define TIMER_BATTERY_SOON 3  /* one-off check shortly after a device change */
+#define BATTERY_POLL_MS 30000
 
 typedef struct {
     int action;
@@ -85,6 +93,10 @@ static int g_tray_retries;
 static BOOL g_registered[TPS_ACT_COUNT];
 static HICON g_icon_on, g_icon_off, g_icon_big;
 static HFONT g_mono_font;
+static int g_batt_percent = -1;      /* battery level shown in the icon, -1 = none */
+static WCHAR g_batt_name[128];       /* the device it belongs to */
+static HICON g_batt_icon;            /* icon drawn for that level */
+static int g_batt_icon_key = -1;     /* size/style/level the icon was drawn for */
 static volatile LONG g_power_busy, g_hiber_busy;
 static CRITICAL_SECTION g_log_lock;
 static BOOL g_log_ready;
@@ -189,14 +201,42 @@ static void tray_fill(NOTIFYICONDATAW *nid)
     nid->uID = TRAY_ID;
 }
 
+/* The battery badge while a headset is connected, otherwise the app icon. */
+static HICON current_icon(void)
+{
+    if (g_batt_percent >= 0) {
+        int size = GetSystemMetrics(SM_CXSMICON);
+        int style = tps_badge_style(g_batt_percent, g_paused);
+        int key = (size << 16) | (style << 8) | g_batt_percent;
+        if (!g_batt_icon || key != g_batt_icon_key) {
+            /* The shell keeps its own copy of the icon it shows, so the old
+             * handle can go as soon as the new one exists. */
+            HICON icon = battery_icon_create(g_batt_percent, style, size);
+            if (icon) {
+                if (g_batt_icon)
+                    DestroyIcon(g_batt_icon);
+                g_batt_icon = icon;
+                g_batt_icon_key = key;
+            }
+        }
+        if (g_batt_icon)
+            return g_batt_icon;
+    }
+    return g_paused ? g_icon_off : g_icon_on;
+}
+
 static void tray_set(DWORD message)
 {
     NOTIFYICONDATAW nid;
     tray_fill(&nid);
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_TPS_TRAY;
-    nid.hIcon = g_paused ? g_icon_off : g_icon_on;
-    swprintf(nid.szTip, COUNT_OF(nid.szTip), L"%ls%ls", APP_NAME_PLAIN, g_paused ? L" (paused)" : L"");
+    nid.hIcon = current_icon();
+    if (g_batt_percent >= 0)
+        swprintf(nid.szTip, COUNT_OF(nid.szTip), L"%ls%ls\n%.60ls: %d%%", APP_NAME_PLAIN,
+                 g_paused ? L" (paused)" : L"", g_batt_name, g_batt_percent);
+    else
+        swprintf(nid.szTip, COUNT_OF(nid.szTip), L"%ls%ls", APP_NAME_PLAIN, g_paused ? L" (paused)" : L"");
 
     if (message == NIM_ADD) {
         if (Shell_NotifyIconW(NIM_ADD, &nid)) {
@@ -264,6 +304,59 @@ static void load_icons(void)
     if (!g_icon_off)
         g_icon_off = load_icon(IDI_PAUSED, GetSystemMetrics(SM_CXSMICON));
     g_icon_big = load_icon(IDI_APP, GetSystemMetrics(SM_CXICON));
+}
+
+/* ------------------------------------------------------------------ */
+/* Bluetooth headset battery                                           */
+/* ------------------------------------------------------------------ */
+
+static void battery_refresh(void)
+{
+    TpsBtDevice devs[BT_MAX_DEVICES];
+    WCHAR name[128] = L"";
+    int pct = -1;
+
+    if (g_set.battery_icon && !g_one_shot) {
+        int n = bt_scan(devs, BT_MAX_DEVICES);
+        int pick = tps_pick_battery_device(devs, n, g_set.battery_device);
+        if (pick >= 0) {
+            pct = devs[pick].battery;
+            if (!MultiByteToWideChar(CP_UTF8, 0, devs[pick].name, -1, name, COUNT_OF(name)))
+                name[0] = 0;
+            if (!name[0])
+                lstrcpynW(name, L"Bluetooth device", COUNT_OF(name));
+        }
+    }
+    if (pct == g_batt_percent && !wcscmp(name, g_batt_name))
+        return;
+
+    if (pct >= 0 && g_batt_percent < 0)
+        app_log(L"Battery: %ls connected, %d%%", name, pct);
+    else if (pct < 0)
+        app_log(L"Battery: %ls is no longer shown (disconnected or turned off in settings)", g_batt_name);
+    else if (wcscmp(name, g_batt_name) || pct / 10 != g_batt_percent / 10)
+        app_log(L"Battery: %ls %d%%", name, pct);
+    g_batt_percent = pct;
+    lstrcpynW(g_batt_name, name, COUNT_OF(g_batt_name));
+    tray_set(NIM_MODIFY);
+}
+
+/* Windows needs a moment after a (dis)connect before the values settle. */
+static void battery_refresh_soon(DWORD ms)
+{
+    if (!g_one_shot && g_wnd)
+        SetTimer(g_wnd, TIMER_BATTERY_SOON, ms, NULL);
+}
+
+static void menu_escape(const WCHAR *in, WCHAR *out, size_t n)
+{
+    size_t j = 0;
+    for (; *in && j + 2 < n; in++) {
+        if (*in == L'&')
+            out[j++] = L'&'; /* "&&" shows a single "&" in menus */
+        out[j++] = *in;
+    }
+    out[j] = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -735,17 +828,24 @@ static const WCHAR *hibernate_status_text(void)
 
 static void show_about(void)
 {
-    WCHAR summary[1400];
+    WCHAR summary[1400], battery_text[200];
     TpsPowerCaps caps;
     power_get_caps(&caps);
+    if (!g_set.battery_icon)
+        lstrcpynW(battery_text, L"off (ShowInIcon=0 in the settings)", COUNT_OF(battery_text));
+    else if (g_batt_percent >= 0)
+        swprintf(battery_text, COUNT_OF(battery_text), L"%.100ls, %d%%", g_batt_name, g_batt_percent);
+    else
+        lstrcpynW(battery_text, L"no connected Bluetooth device reports its battery right now",
+                  COUNT_OF(battery_text));
     shortcuts_summary(summary, COUNT_OF(summary));
     box(MB_OK | MB_ICONINFORMATION,
-        L"%ls %ls\n\n%ls\n\nSleep uses: %ls\nHibernate: %ls\n\n"
+        L"%ls %ls\n\n%ls\n\nSleep uses: %ls\nHibernate: %ls\nHeadset battery in the icon: %ls\n\n"
         L"Settings: %ls\nLog: %ls\n\n"
         L"Tip: you can also run the program with --sleep or --hibernate (for example from a desktop shortcut).",
         APP_NAME, APP_VERSION, summary,
         power_via_text(tps_choose_sleep(&caps, g_set.sleep_method)), hibernate_status_text(),
-        settings_file(), settings_log_file());
+        battery_text, settings_file(), settings_log_file());
 }
 
 static void show_welcome(void)
@@ -811,6 +911,13 @@ static void show_menu(int x, int y)
     mii.fState = MFS_DEFAULT;
     SetMenuItemInfoW(m, IDM_ABOUT, FALSE, &mii);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    if (g_batt_percent >= 0) {
+        WCHAR name[260], text[320];
+        menu_escape(g_batt_name, name, COUNT_OF(name));
+        swprintf(text, COUNT_OF(text), L"%.100ls battery\t%d%%", name, g_batt_percent);
+        AppendMenuW(m, MF_STRING | MF_GRAYED, IDM_NONE, text);
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    }
     append_info_item(m, TPS_ACT_NEXT_TAB);
     append_info_item(m, TPS_ACT_PREV_TAB);
     append_info_item(m, TPS_ACT_HIBERNATE);
@@ -878,6 +985,7 @@ static void on_menu(int id)
     case IDM_RELOAD:
         settings_load(&g_set);
         apply_settings();
+        battery_refresh();
         if (g_set.problems[0])
             show_settings_problems();
         else
@@ -948,8 +1056,20 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(h, TIMER_TRAY_RETRY);
             if (!g_tray_added)
                 tray_set(NIM_ADD);
+        } else if (wp == TIMER_BATTERY) {
+            battery_refresh();
+        } else if (wp == TIMER_BATTERY_SOON) {
+            KillTimer(h, TIMER_BATTERY_SOON);
+            battery_refresh();
         }
         return 0;
+
+    case WM_DEVICECHANGE:
+        /* Sent to every top-level window when devices come and go, e.g.
+         * when a Bluetooth headset connects or disconnects. */
+        if (wp == DBT_DEVNODES_CHANGED)
+            battery_refresh_soon(2000);
+        return TRUE;
 
     case WM_POWERBROADCAST:
         if (wp == PBT_APMSUSPEND) {
@@ -957,6 +1077,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         } else if (wp == PBT_APMRESUMEAUTOMATIC) {
             app_log(L"Windows resumed");
             restart_hook(L"resume");
+            battery_refresh_soon(3000);
         } else if (wp == PBT_POWERSETTINGCHANGE && lp) {
             /* Waking from Modern Standby doesn't always send a resume
              * message, but the display always comes back on. Windows can
@@ -967,16 +1088,20 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 ps->DataLength >= sizeof(DWORD)) {
                 DWORD state;
                 memcpy(&state, ps->Data, sizeof state);
-                if (state == 1 && g_display_state == 0)
+                if (state == 1 && g_display_state == 0) {
                     restart_hook(L"display on");
+                    battery_refresh_soon(3000);
+                }
                 g_display_state = (int)state;
             }
         }
         return TRUE;
 
     case WM_WTSSESSION_CHANGE:
-        if (wp == WTS_SESSION_UNLOCK)
+        if (wp == WTS_SESSION_UNLOCK) {
             restart_hook(L"unlock");
+            battery_refresh_soon(3000);
+        }
         return 0;
 
     case WM_QUERYENDSESSION:
@@ -1188,6 +1313,66 @@ static int run_selftest(const WCHAR *out_path)
     rep(&r, hook_start(&hc, &e), L"install the low-level keyboard hook (error %lu)", e);
     hook_stop();
 
+    {
+        TpsBtDevice devs[BT_MAX_DEVICES];
+        int n = bt_scan(devs, BT_MAX_DEVICES);
+        rep(&r, n >= 0 && n <= BT_MAX_DEVICES, L"Bluetooth battery scan runs (%d device(s) found)", n);
+        rep(&r, defaults.battery_icon == 1 && g_set.battery_icon == 1, L"headset battery icon is on by default");
+    }
+    {
+        /* Draw battery icons the way the tray gets them and check the pixels:
+         * transparent corners, an opaque badge, white digits on a coloured fill. */
+        static const int sizes[] = { 16, 20, 24, 32 };
+        static const int values[] = { 5, 42, 100 };
+        static BYTE px[32 * 32 * 4];
+        int checked = 0, bad = 0, style;
+        size_t si, vi;
+        for (si = 0; si < COUNT_OF(sizes); si++) {
+            for (vi = 0; vi < COUNT_OF(values); vi++) {
+                for (style = TPS_BADGE_NORMAL; style <= TPS_BADGE_PAUSED; style++) {
+                    int sz = sizes[si], white = 0, fill = 0, i;
+                    HICON icon = battery_icon_create(values[vi], style, sz);
+                    checked++;
+                    if (!icon || !battery_icon_read(icon, sz, px)) {
+                        bad++;
+                        note(&r, L"battery icon %d%% at %dpx could not be drawn", values[vi], sz);
+                        if (icon)
+                            DestroyIcon(icon);
+                        continue;
+                    }
+                    for (i = 0; i < sz * sz; i++) {
+                        const BYTE *q = &px[i * 4];
+                        if (q[3] != 255)
+                            continue;
+                        if (q[0] > 200 && q[1] > 200 && q[2] > 200)
+                            white++;
+                        else
+                            fill++;
+                    }
+                    if (px[3] != 0 || px[((sz / 2) * sz + sz / 2) * 4 + 3] != 255 || white < 4 || fill < sz * 2) {
+                        bad++;
+                        note(&r, L"battery icon %d%% style %d at %dpx looks wrong: corner alpha %d, centre alpha %d, "
+                                 L"%d white and %d fill pixels",
+                             values[vi], style, sz, px[3], px[((sz / 2) * sz + sz / 2) * 4 + 3], white, fill);
+                    }
+                    DestroyIcon(icon);
+                }
+            }
+        }
+        rep(&r, bad == 0, L"battery icons draw correctly (%d checked)", checked);
+    }
+
+    {
+        WCHAR tmp_dir[MAX_PATH], path[MAX_PATH];
+        int plain, wide;
+        GetTempPathW(MAX_PATH, tmp_dir);
+        swprintf(path, MAX_PATH, L"%lstps-migration-test.ini", tmp_dir);
+        plain = settings_selftest_migration(path, FALSE);
+        wide = settings_selftest_migration(path, TRUE);
+        rep(&r, plain == 1, L"old settings file gets the [Battery] section exactly once (%d)", plain);
+        rep(&r, wide == 1, L"... also when the file was saved as UTF-16 (%d)", wide);
+    }
+
     diag = power_diagnostics(&g_set);
     rep(&r, diag && wcsstr(diag, L"powercfg") != NULL, L"power diagnostics text");
     if (diag) {
@@ -1203,6 +1388,58 @@ static int run_selftest(const WCHAR *out_path)
     else
         box(MB_OK, L"%ls", r.text);
     return r.failures ? 1 : 0;
+}
+
+/* Writes a sheet of battery icons as raw BGRA ("TPSI", width, height,
+ * pixels): rows 16/20/24/28/32 px; columns 7, 42, 85, 100 %, 15 % (low)
+ * and 64 % (paused). CI prints it so the drawing can be looked at. */
+static int run_battery_icons(const WCHAR *out_path)
+{
+    static const int sizes[] = { 16, 20, 24, 28, 32 };
+    static const int values[] = { 7, 42, 85, 100, 15, 64 };
+    static const int styles[] = { TPS_BADGE_NORMAL, TPS_BADGE_NORMAL, TPS_BADGE_NORMAL, TPS_BADGE_NORMAL,
+                                  TPS_BADGE_LOW, TPS_BADGE_PAUSED };
+    const int cell = 36, w = cell * (int)COUNT_OF(values), h = cell * (int)COUNT_OF(sizes);
+    BYTE *sheet;
+    static BYTE px[32 * 32 * 4];
+    size_t si, vi;
+    HANDLE f;
+    DWORD written, dims[2];
+    BOOL ok = TRUE;
+
+    if (!out_path)
+        return 1;
+    sheet = (BYTE *)calloc((size_t)w * h * 4, 1);
+    if (!sheet)
+        return 1;
+    for (si = 0; si < COUNT_OF(sizes); si++) {
+        for (vi = 0; vi < COUNT_OF(values); vi++) {
+            int sz = sizes[si], y;
+            HICON icon = battery_icon_create(values[vi], styles[vi], sz);
+            if (!icon || !battery_icon_read(icon, sz, px)) {
+                ok = FALSE;
+            } else {
+                for (y = 0; y < sz; y++)
+                    memcpy(sheet + (((size_t)si * cell + 2 + y) * w + vi * cell + 2) * 4, px + (size_t)y * sz * 4,
+                           (size_t)sz * 4);
+            }
+            if (icon)
+                DestroyIcon(icon);
+        }
+    }
+    f = CreateFileW(out_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        free(sheet);
+        return 1;
+    }
+    dims[0] = (DWORD)w;
+    dims[1] = (DWORD)h;
+    WriteFile(f, "TPSI", 4, &written, NULL);
+    WriteFile(f, dims, sizeof dims, &written, NULL);
+    WriteFile(f, sheet, (DWORD)((size_t)w * h * 4), &written, NULL);
+    CloseHandle(f);
+    free(sheet);
+    return ok ? 0 : 1;
 }
 
 static int run_one_shot(int action)
@@ -1247,6 +1484,8 @@ static int run_tray_app(void)
                                                         DEVICE_NOTIFY_WINDOW_HANDLE);
 
     apply_settings();
+    battery_refresh();
+    SetTimer(g_wnd, TIMER_BATTERY, BATTERY_POLL_MS, NULL);
     show_settings_problems();
 
     if (!settings_get_state(L"FirstRunDone", 0)) {
@@ -1257,6 +1496,8 @@ static int run_tray_app(void)
     rc = message_loop();
 
     hook_stop();
+    if (g_batt_icon)
+        DestroyIcon(g_batt_icon);
     if (g_display_notify)
         UnregisterPowerSettingNotification(g_display_notify);
     WTSUnRegisterSessionNotification(g_wnd);
@@ -1289,6 +1530,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             rc = run_selftest(file);
         } else if (!lstrcmpiW(arg, L"--diagnose")) {
             rc = run_diagnose(file);
+        } else if (!lstrcmpiW(arg, L"--battery-icons")) {
+            rc = run_battery_icons(file);
         } else if (!lstrcmpiW(arg, L"--sleep")) {
             rotate_log();
             rc = run_one_shot(TPS_ACT_SLEEP);

@@ -45,6 +45,8 @@ typedef struct {
     char browsers[1024];           /* UTF-8 program list */
     int sleep_method;              /* TPS_SLEEP_* */
     int delay_ms;                  /* wait after the keys are released */
+    int battery_icon;              /* show a Bluetooth headset's battery in the icon */
+    char battery_device[256];      /* UTF-8 name filter; empty = automatic */
     WCHAR problems[2048];          /* problems found while reading the file */
 } Settings;
 
@@ -59,6 +61,7 @@ void settings_set_state(const WCHAR *key, int value);
 void settings_hotkey_text(const TpsHotkey *hk, WCHAR *buf, size_t n);
 const WCHAR *settings_action_name(int action);
 void settings_browsers_text(const Settings *s, WCHAR *buf, size_t n);
+int settings_selftest_migration(const WCHAR *path, BOOL utf16);
 const WCHAR *app_version(void);
 
 /* ---------------- hook.c ---------------- */
@@ -76,6 +79,14 @@ BOOL hook_is_running(void);
 void hook_update(const HookConfig *cfg);
 void hook_set_paused(BOOL paused);
 void hook_send_keys(const TpsKey *keys, int n);
+
+/* ---------------- bluetooth.c ---------------- */
+#define BT_MAX_DEVICES 32
+int bt_scan(TpsBtDevice *out, int max); /* present Bluetooth devices; returns the count */
+
+/* ---------------- batteryicon.c ---------------- */
+HICON battery_icon_create(int percent, int style, int size);
+BOOL battery_icon_read(HICON icon, int size, BYTE *bgra); /* size*size*4 bytes, top-down */
 
 /* ---------------- power.c ---------------- */
 enum {

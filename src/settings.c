@@ -58,6 +58,18 @@ static const char DEFAULT_FILE[] =
     "; hibernating, so the key releases can't wake the PC straight back up.\r\n"
     "Delay=500\r\n";
 
+/* Added in 1.1; also appended to settings files made by older versions. */
+static const char BATTERY_SECTION[] =
+    "\r\n"
+    "[Battery]\r\n"
+    "; Show the battery level of a connected Bluetooth headset in the tray icon:\r\n"
+    "; the same percentage Windows shows in Settings > Bluetooth & devices.\r\n"
+    "; 1 = on, 0 = off.\r\n"
+    "ShowInIcon=1\r\n"
+    "; Which device: part of its name, e.g.  Device=CMF  (comma-separate several).\r\n"
+    "; Leave empty to pick automatically: a connected headset that reports its battery.\r\n"
+    "Device=\r\n";
+
 /* Default text for each action's shortcut */
 static const char *const DEFAULT_HOTKEY[TPS_ACT_COUNT] = {
     "", "Ctrl+Alt+Right", "Ctrl+Alt+Left", "Ctrl+Alt+H", "Ctrl+Alt+S"
@@ -156,6 +168,8 @@ void settings_defaults(Settings *s)
     strcpy(s->browsers, "chrome.exe");
     s->sleep_method = TPS_SLEEP_AUTO;
     s->delay_ms = 500;
+    s->battery_icon = 1;
+    s->battery_device[0] = 0;
 }
 
 static void write_default_file(void)
@@ -164,9 +178,49 @@ static void write_default_file(void)
     if (f != INVALID_HANDLE_VALUE) {
         DWORD written;
         WriteFile(f, DEFAULT_FILE, (DWORD)(sizeof DEFAULT_FILE - 1), &written, NULL);
+        WriteFile(f, BATTERY_SECTION, (DWORD)(sizeof BATTERY_SECTION - 1), &written, NULL);
         CloseHandle(f);
         app_log(L"Created %ls", g_ini);
     }
+}
+
+/* Settings files made by older versions lack the newer sections: append
+ * them (with their comments) so they show up in "Edit settings". */
+static void add_missing_sections(void)
+{
+    WCHAR names[2048];
+    const WCHAR *p;
+    BYTE bom[2] = { 0, 0 };
+    DWORD got = 0, written;
+    HANDLE f;
+    DWORD n = GetPrivateProfileSectionNamesW(names, 2048, g_ini);
+
+    if (n == 0 || n >= 2046)
+        return;
+    for (p = names; *p; p += wcslen(p) + 1)
+        if (!_wcsicmp(p, L"Battery"))
+            return;
+
+    f = CreateFileW(g_ini, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    ReadFile(f, bom, 2, &got, NULL);
+    CloseHandle(f);
+
+    f = CreateFileW(g_ini, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    if (got == 2 && bom[0] == 0xFF && bom[1] == 0xFE) {
+        /* the file was saved as UTF-16: append in UTF-16 too */
+        WCHAR wide[sizeof BATTERY_SECTION];
+        int len = MultiByteToWideChar(CP_UTF8, 0, BATTERY_SECTION, -1, wide, (int)(sizeof wide / sizeof wide[0]));
+        if (len > 1)
+            WriteFile(f, wide, (DWORD)((len - 1) * sizeof(WCHAR)), &written, NULL);
+    } else {
+        WriteFile(f, BATTERY_SECTION, (DWORD)(sizeof BATTERY_SECTION - 1), &written, NULL);
+    }
+    CloseHandle(f);
+    app_log(L"Added the [Battery] section to %ls", g_ini);
 }
 
 /* Reads a value, dropping a trailing " ; comment" and surrounding blanks. */
@@ -218,6 +272,8 @@ void settings_load(Settings *s)
     settings_defaults(s);
     if (!file_exists(g_ini))
         write_default_file();
+    else
+        add_missing_sections();
 
     for (a = 1; a < TPS_ACT_COUNT; a++) {
         TpsHotkey hk;
@@ -263,8 +319,72 @@ void settings_load(Settings *s)
     if (s->delay_ms > 10000)
         s->delay_ms = 10000;
 
+    s->battery_icon = GetPrivateProfileIntW(L"Battery", L"ShowInIcon", 1, g_ini) != 0;
+    read_value(L"Battery", L"Device", L"", s->battery_device, sizeof s->battery_device);
+
     if (s->problems[0])
         app_log(L"Settings problems:\n%ls", s->problems);
+}
+
+/* Self-test: an old settings file (no [Battery]) must get the section
+ * exactly once, also over repeated starts, also when saved as UTF-16.
+ * Returns how many [Battery] sections the file ends up with, or -1. */
+int settings_selftest_migration(const WCHAR *path, BOOL utf16)
+{
+    WCHAR saved[MAX_PATH], next[64];
+    Settings tmp;
+    HANDLE f;
+    DWORD written, size, got = 0, i;
+    BYTE *data;
+    int count = 0;
+
+    lstrcpynW(saved, g_ini, MAX_PATH);
+    lstrcpynW(g_ini, path, MAX_PATH);
+    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        lstrcpynW(g_ini, saved, MAX_PATH);
+        return -1;
+    }
+    if (utf16) {
+        static WCHAR wide[sizeof DEFAULT_FILE + 1];
+        int len = MultiByteToWideChar(CP_UTF8, 0, DEFAULT_FILE, -1, wide + 1, (int)sizeof DEFAULT_FILE);
+        wide[0] = 0xFEFF; /* BOM */
+        WriteFile(f, wide, (DWORD)(len * sizeof(WCHAR)), &written, NULL); /* BOM + text, no NUL */
+    } else {
+        WriteFile(f, DEFAULT_FILE, (DWORD)(sizeof DEFAULT_FILE - 1), &written, NULL);
+    }
+    CloseHandle(f);
+
+    settings_load(&tmp);
+    settings_load(&tmp); /* a second start must not add it again */
+    GetPrivateProfileStringW(L"Shortcuts", L"NextTab", L"", next, 64, path);
+
+    f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        lstrcpynW(g_ini, saved, MAX_PATH);
+        return -1;
+    }
+    size = GetFileSize(f, NULL);
+    data = (BYTE *)malloc(size + 2);
+    if (data)
+        ReadFile(f, data, size, &got, NULL);
+    CloseHandle(f);
+    DeleteFileW(path);
+    lstrcpynW(g_ini, saved, MAX_PATH);
+    if (!data)
+        return -1;
+
+    for (i = 0; i + 9 <= got; i++) /* "[Battery]" as 8-bit text */
+        if (!memcmp(data + i, "[Battery]", 9))
+            count++;
+    for (i = 0; i + 18 <= got; i += 2) /* ... or as UTF-16 */
+        if (!memcmp(data + i, L"[Battery]", 18))
+            count++;
+    free(data);
+    /* the file must still read correctly, and the new setting must load */
+    if (lstrcmpW(next, L"Ctrl+Alt+Right") != 0 || tmp.battery_icon != 1)
+        return -1;
+    return count;
 }
 
 int settings_get_state(const WCHAR *key, int def)

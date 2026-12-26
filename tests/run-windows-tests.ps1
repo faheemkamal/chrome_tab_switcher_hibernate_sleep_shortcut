@@ -47,6 +47,27 @@ if ($env:TPS_VER_PATCH) {
     }
 }
 
+Write-Host "== Battery icons ($name)"
+# Draw sample battery icons and print them (gzip + base64, "ICONSHEET-" lines)
+# so the drawing can be checked by eye from the log.
+$sheet = Join-Path $temp "icons-$name.bin"
+$p2 = Start-Process -FilePath (Join-Path $Dir "TabPowerShortcuts.exe") -ArgumentList @("--battery-icons", $sheet) -Wait -PassThru
+if ($p2.ExitCode -ne 0 -or -not (Test-Path $sheet)) {
+    Write-Host "::error title=battery icons ($name)::could not draw the sample icons (exit $($p2.ExitCode))"
+    $failed = $true
+} else {
+    $bytes = [IO.File]::ReadAllBytes($sheet)
+    $ms = New-Object IO.MemoryStream
+    $gz = New-Object IO.Compression.GZipStream($ms, [IO.Compression.CompressionMode]::Compress)
+    $gz.Write($bytes, 0, $bytes.Length)
+    $gz.Close()
+    $b64 = [Convert]::ToBase64String($ms.ToArray())
+    for ($i = 0; $i -lt $b64.Length; $i += 4000) {
+        Write-Host ("ICONSHEET-$name " + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)))
+    }
+    Write-Host "::notice title=battery icons ($name)::drew $($bytes.Length) bytes of sample icons"
+}
+
 Write-Host "== Keyboard end-to-end test ($name)"
 & (Join-Path $Dir "hooktest.exe")
 $code = $LASTEXITCODE

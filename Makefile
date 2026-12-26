@@ -19,11 +19,11 @@ CORETEST := $(BUILD)/test_core
 
 WINFLAGS := -std=c11 -O2 -Wall -Wextra -Wno-missing-field-initializers \
             -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWIN32_LEAN_AND_MEAN
-WINLIBS  := -luser32 -lshell32 -ladvapi32 -lpowrprof -lgdi32 -lwtsapi32 -lole32
+WINLIBS  := -luser32 -lshell32 -ladvapi32 -lpowrprof -lgdi32 -lwtsapi32 -lole32 -lcfgmgr32
 # -static: no MinGW runtime DLLs needed on the target PC
 WINLDFLAGS := -static -s
 
-APP_SRC := src/main.c src/settings.c src/hook.c src/power.c src/core.c
+APP_SRC := src/main.c src/settings.c src/hook.c src/power.c src/core.c src/bluetooth.c src/batteryicon.c
 HEADERS := src/app.h src/core.h src/version.h res/resource.h
 
 .PHONY: all test clean icons

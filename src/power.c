@@ -533,6 +533,36 @@ WCHAR *power_diagnostics(const Settings *s)
     settings_browsers_text(s, browsers, 512);
     wb_printf(&b, L"  Tabs (%ls / %ls): in %ls\r\n", hk, hk2, browsers);
 
+    /* Bluetooth battery: what the tray icon can show */
+    {
+        TpsBtDevice devs[BT_MAX_DEVICES];
+        WCHAR filter[256], name[128];
+        int n = bt_scan(devs, BT_MAX_DEVICES), i;
+        int pick = tps_pick_battery_device(devs, n, s->battery_device);
+        if (!MultiByteToWideChar(CP_UTF8, 0, s->battery_device, -1, filter, 256))
+            filter[0] = 0;
+        wb_printf(&b, L"\r\nBluetooth battery (tray icon: %ls; Device=%ls)\r\n",
+                  s->battery_icon ? L"on" : L"off", filter[0] ? filter : L"automatic");
+        if (n == 0)
+            wb_printf(&b, L"  No Bluetooth devices found.\r\n");
+        for (i = 0; i < n; i++) {
+            WCHAR level[64];
+            if (!MultiByteToWideChar(CP_UTF8, 0, devs[i].name, -1, name, 128) || !name[0])
+                lstrcpynW(name, L"(no name)", 128);
+            if (devs[i].battery < 0)
+                lstrcpynW(level, L"no battery level from Windows", 64);
+            else if (devs[i].connected == 1)
+                swprintf(level, 64, L"battery %d%%", devs[i].battery);
+            else
+                swprintf(level, 64, L"last known %d%%", devs[i].battery);
+            wb_printf(&b, L"  %-32.32ls %-14ls %ls%ls\r\n", name,
+                      devs[i].connected == 1 ? L"connected" : devs[i].connected == 0 ? L"not connected" : L"state unknown",
+                      level, (i == pick && s->battery_icon) ? L"   <- shown in the tray icon" : L"");
+        }
+        wb_printf(&b, L"  (A connected headset showing \"no battery level\" doesn't send one to Windows:\r\n"
+                      L"   Settings > Bluetooth & devices won't show a percentage for it either.)\r\n");
+    }
+
     {
         WCHAR sys[MAX_PATH], exe[MAX_PATH + 16];
         size_t out_len = 0;

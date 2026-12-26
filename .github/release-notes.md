@@ -5,6 +5,7 @@
 | Ctrl + Alt + → / ← | next / previous Chrome tab |
 | Ctrl + Alt + H | hibernate |
 | Ctrl + Alt + S | sleep (works on Modern Standby laptops) |
+| Bluetooth headset connected | its battery % in the tray icon |
 
 ### Install
 1. Download **TabPowerShortcuts.exe** below and put it in a folder where it can stay.

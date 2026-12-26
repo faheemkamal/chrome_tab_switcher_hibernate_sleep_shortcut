@@ -9,7 +9,7 @@
 #define TPS_VERSION_H
 
 #define TPS_VER_MAJOR 1
-#define TPS_VER_MINOR 0
+#define TPS_VER_MINOR 1
 #ifndef TPS_VER_PATCH
 #define TPS_VER_PATCH 0
 #endif

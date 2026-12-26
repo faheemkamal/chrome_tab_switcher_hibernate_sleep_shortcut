@@ -589,12 +589,84 @@ static void test_engine(void)
     }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Bluetooth battery                                                   */
+/* ------------------------------------------------------------------ */
+
+static TpsBtDevice bt(const char *name, int connected, int battery, int is_audio)
+{
+    TpsBtDevice d;
+    memset(&d, 0, sizeof d);
+    snprintf(d.name, sizeof d.name, "%s", name);
+    d.connected = connected;
+    d.battery = battery;
+    d.is_audio = is_audio;
+    return d;
+}
+
+static void test_battery(void)
+{
+    TpsBtDevice d[6];
+
+    /* name filters */
+    CHECK(tps_name_matches_any("", "CMF Neckband Pro"));
+    CHECK(tps_name_matches_any(NULL, "CMF Neckband Pro"));
+    CHECK(tps_name_matches_any("  ", "CMF Neckband Pro"));
+    CHECK(tps_name_matches_any("cmf", "CMF Neckband Pro"));
+    CHECK(tps_name_matches_any("neckband", "CMF Neckband Pro"));
+    CHECK(tps_name_matches_any("Sony, CMF", "CMF Neckband Pro"));
+    CHECK(tps_name_matches_any("Sony; nothing", "Nothing Ear (2)"));
+    CHECK(!tps_name_matches_any("Sony", "CMF Neckband Pro"));
+    CHECK(!tps_name_matches_any("CMF", ""));
+    CHECK(!tps_name_matches_any("Neckband Pro Max", "CMF Neckband Pro"));
+
+    /* nothing connected / nothing with a level */
+    CHECK_EQ_INT(tps_pick_battery_device(d, 0, ""), -1);
+    d[0] = bt("CMF Neckband Pro", 0, 80, 1);   /* paired, not connected: stale level */
+    d[1] = bt("Phone", 1, -1, 0);              /* connected, no level */
+    d[2] = bt("Speaker", -1, 50, 1);           /* connection unknown */
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, ""), -1);
+
+    /* the neckband connects */
+    d[0].connected = 1;
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, ""), 0);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "cmf"), 0);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "sony"), -1);
+
+    /* a connected mouse with a level comes first in the list: headsets win */
+    d[0] = bt("BT Mouse", 1, 60, 0);
+    d[1] = bt("CMF Neckband Pro", 1, 35, 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 2, ""), 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 2, "mouse"), 0);
+    /* only non-audio devices: still shown when no filter */
+    CHECK_EQ_INT(tps_pick_battery_device(d, 1, ""), 0);
+    /* two headsets: the first one */
+    d[2] = bt("Other Buds", 1, 90, 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, ""), 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 3, "buds"), 2);
+
+    /* out-of-range levels are ignored */
+    d[0] = bt("Weird", 1, 101, 1);
+    d[1] = bt("CMF Neckband Pro", 1, 0, 1);
+    CHECK_EQ_INT(tps_pick_battery_device(d, 2, ""), 1);
+
+    /* badge colours */
+    CHECK_EQ_INT(tps_badge_style(100, 0), TPS_BADGE_NORMAL);
+    CHECK_EQ_INT(tps_badge_style(21, 0), TPS_BADGE_NORMAL);
+    CHECK_EQ_INT(tps_badge_style(20, 0), TPS_BADGE_LOW);
+    CHECK_EQ_INT(tps_badge_style(0, 0), TPS_BADGE_LOW);
+    CHECK_EQ_INT(tps_badge_style(5, 1), TPS_BADGE_PAUSED);
+    CHECK_EQ_INT(tps_badge_style(90, 1), TPS_BADGE_PAUSED);
+}
+
 int main(void)
 {
     test_parse();
     test_lists();
     test_power();
     test_engine();
+    test_battery();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

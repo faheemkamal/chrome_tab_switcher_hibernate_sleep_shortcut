@@ -602,3 +602,63 @@ int tps_parse_sleep_method(const char *text)
         return TPS_SLEEP_DISPLAYOFF;
     return -1;
 }
+
+/* ------------------------------------------------------------------ */
+/* Bluetooth battery                                                   */
+/* ------------------------------------------------------------------ */
+
+static int icontains(const char *hay, size_t hlen, const char *needle, size_t nlen)
+{
+    size_t i;
+    if (nlen == 0)
+        return 1;
+    for (i = 0; i + nlen <= hlen; i++)
+        if (ieq_n(hay + i, nlen, needle, nlen))
+            return 1;
+    return 0;
+}
+
+typedef struct {
+    const char *name;
+    int any_item;
+} MatchCtx;
+
+static int item_in_name(const char *s, size_t len, void *ctx)
+{
+    MatchCtx *m = (MatchCtx *)ctx;
+    m->any_item = 1;
+    return icontains(m->name, strlen(m->name), s, len);
+}
+
+int tps_name_matches_any(const char *list, const char *name)
+{
+    MatchCtx m;
+    m.name = name ? name : "";
+    m.any_item = 0;
+    if (for_each_item(list, item_in_name, &m))
+        return 1;
+    return !m.any_item; /* empty list: everything matches */
+}
+
+int tps_pick_battery_device(const TpsBtDevice *d, int n, const char *filter)
+{
+    int i, best = -1;
+    for (i = 0; i < n; i++) {
+        if (d[i].connected != 1 || d[i].battery < 0 || d[i].battery > 100)
+            continue; /* disconnected devices keep a stale level */
+        if (!tps_name_matches_any(filter, d[i].name))
+            continue;
+        if (best < 0 || (d[i].is_audio && !d[best].is_audio))
+            best = i;
+    }
+    return best;
+}
+
+int tps_badge_style(int percent, int paused)
+{
+    if (paused)
+        return TPS_BADGE_PAUSED;
+    if (percent <= TPS_BATTERY_LOW)
+        return TPS_BADGE_LOW;
+    return TPS_BADGE_NORMAL;
+}

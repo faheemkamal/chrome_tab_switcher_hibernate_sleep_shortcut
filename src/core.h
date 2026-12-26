@@ -150,4 +150,27 @@ int tps_check_hibernate(const TpsPowerCaps *caps);
 /* Returns a TPS_SLEEP_* value, or -1 if the text is not recognised. */
 int tps_parse_sleep_method(const char *text);
 
+/* ---- Bluetooth battery ---- */
+typedef struct {
+    char name[128];  /* UTF-8, as shown in Windows Settings */
+    int connected;   /* 1 = connected, 0 = not connected, -1 = unknown */
+    int battery;     /* 0..100, or -1 if Windows has no level for it */
+    int is_audio;    /* Bluetooth class of device is audio/video (headset) */
+} TpsBtDevice;
+
+#define TPS_BATTERY_LOW 20  /* at or below this the icon turns red */
+
+/* Is any item of a comma/semicolon separated list (case-insensitive) part
+ * of name? An empty list matches every name. */
+int tps_name_matches_any(const char *list, const char *name);
+
+/* Which device's battery to show: a connected device with a battery level
+ * whose name matches the filter (see tps_name_matches_any). With an empty
+ * filter, headsets (audio devices) come first. Returns an index or -1. */
+int tps_pick_battery_device(const TpsBtDevice *devs, int n, const char *filter);
+
+/* Colour of the battery badge */
+enum { TPS_BADGE_NORMAL = 0, TPS_BADGE_LOW, TPS_BADGE_PAUSED };
+int tps_badge_style(int percent, int paused);
+
 #endif /* TPS_CORE_H */

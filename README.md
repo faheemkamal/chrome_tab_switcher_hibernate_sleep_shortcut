@@ -9,6 +9,8 @@ A tiny Windows 10/11 tray app: one small `.exe`, nothing to install, no runtime 
 | **Ctrl + Alt + H** | hibernate |
 | **Ctrl + Alt + S** | sleep |
 
+And while a Bluetooth headset is connected, the tray icon shows its **battery percentage**.
+
 It was made for a Lenovo IdeaPad Slim 3i (14IRH10) on Windows 11, where AutoHotkey's
 hibernate and sleep didn't work properly, but it works on any Windows 10/11 PC.
 [Why AutoHotkey had trouble](#why-autohotkey-had-trouble-with-hibernate-and-sleep) is explained below.
@@ -70,6 +72,29 @@ recent laptops:
 
 If `powercfg /a` lists **"Standby (S0 Low Power Idle)"**, your PC uses Modern Standby.
 
+## Headset battery in the tray icon
+
+While a Bluetooth headset (for example a CMF / Nothing neckband) is connected, the tray icon
+turns into its battery percentage:
+
+- **blue**: normal
+- **red**: 20 % or less
+- **grey**: the shortcuts are paused
+
+Hover over the icon to see the device's name and level; it's also at the top of the tray menu.
+When the headset disconnects, the normal icon comes back.
+
+The number is the one Windows shows under the device in **Settings → Bluetooth & devices**:
+the app reads the same value. So if Windows shows a percentage for your headset there, the app
+can show it too. If Windows shows none, the headset doesn't send its battery level to Windows,
+and no app can read it (some headsets only report it to their phone app).
+
+It updates about every 30 seconds, and within a few seconds of the headset connecting or
+disconnecting. If several connected devices report a battery level, headsets come first; to pick
+one yourself, set `Device=` in the settings (see below), for example `Device=CMF`.
+**Power diagnostics…** lists every Bluetooth device Windows knows, whether it's connected,
+and its battery level.
+
 ## How tab switching behaves
 
 - It only acts while **Chrome** is the active window. It sends Chrome its own tab shortcuts
@@ -84,7 +109,8 @@ If `powercfg /a` lists **"Standby (S0 Low Power Idle)"**, your PC uses Modern St
 - **Pause shortcuts**: turns all four shortcuts off until you untick it (the icon turns grey)
 - **Start with Windows**
 - **Turn on hibernation…** (only shown when hibernation isn't ready)
-- **Power diagnostics…**: what Windows reports, what the shortcuts will do, and `powercfg /a`
+- **Power diagnostics…**: what Windows reports, what the shortcuts will do, your Bluetooth
+  devices with their battery levels, and `powercfg /a`
 - **Edit settings…** / **Reload settings**
 - **Exit**
 
@@ -110,6 +136,12 @@ Browsers=chrome.exe
 SleepMethod=auto
 ; milliseconds to wait after you let go of the keys
 Delay=500
+
+[Battery]
+; show a connected Bluetooth headset's battery in the tray icon: 1 = on, 0 = off
+ShowInIcon=1
+; part of the device's name (comma-separate several); empty = pick automatically
+Device=
 ```
 
 Shortcuts can use `Ctrl`, `Alt`, `Shift` and `Win` with keys such as `A`–`Z`, `0`–`9`,
@@ -145,6 +177,11 @@ Shortcuts can use `Ctrl`, `Alt`, `Shift` and `Win` with keys such as `A`–`Z`, 
 
 **The PC wakes up right after sleep.** Run `powercfg /lastwake` in Terminal to see what woke
 it. `powercfg /requests` (as admin) shows what is keeping it awake. Also try `Delay=1500`.
+
+**The icon doesn't show my headset's battery.** Check that Windows shows a percentage for it
+in Settings → Bluetooth & devices; if not, the headset doesn't report it to Windows. Then
+open **Power diagnostics…**: under "Bluetooth battery" it lists what the app sees. If another
+connected device is shown instead, set `Device=` to part of your headset's name.
 
 **Sleep only turns the screen off.** On Modern Standby PCs that *is* sleep: the PC keeps
 some background activity, like a phone. `powercfg /sleepstudy` shows how deep it slept.
@@ -186,6 +223,7 @@ major or minor version, change `TPS_VER_MAJOR` / `TPS_VER_MINOR` in `src/version
 | Shortcut parsing, the tab-switching key logic, power decisions (no Windows code, unit-tested anywhere) | `src/core.c` |
 | Low-level keyboard hook on its own thread | `src/hook.c` |
 | Sleep, hibernate, diagnostics, turning hibernation on | `src/power.c` |
+| Bluetooth battery levels; drawing the battery icon | `src/bluetooth.c`, `src/batteryicon.c` |
 | Tray icon, menu, shortcuts, settings | `src/main.c`, `src/settings.c` |
 
 - **Tab switching.** When Chrome is the active window and you press Ctrl+Alt+→, the hook
@@ -200,6 +238,10 @@ major or minor version, change `TPS_VER_MAJOR` / `TPS_VER_MINOR` in `src/version
   administrator window is active.
 - **Sleep:** on Modern Standby PCs, `NtPowerInformation(ScreenOff)`, the call Windows' own
   Start menu uses. On older PCs with S3 sleep, `SetSuspendState(FALSE, …)`.
+- **Headset battery:** Windows keeps the level a Bluetooth headset reports in a device
+  property (`{104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2`) on the headset's Hands-Free node. The
+  app reads it with CfgMgr32, ties it to the headset's name and "connected" flag through the
+  device's container ID, and draws the number with Windows' own font renderer.
 - **Hibernate:** checks `GetPwrCapabilities` (is hibernation on? is the file "full"?), then
   `SetSuspendState(TRUE, …)`.
 
