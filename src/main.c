@@ -61,7 +61,7 @@ enum {
 };
 
 #define TRAY_ID 1
-/* "Headset battery" submenu */
+/* "Bluetooth devices battery notification" submenu */
 #define IDM_BATT_SHOW 200
 #define IDM_BATT_AUTO 201
 #define IDM_BATT_PICK 300   /* + index into g_menu_devs */
@@ -862,7 +862,7 @@ static void show_about(void)
                   COUNT_OF(battery_text));
     shortcuts_summary(summary, COUNT_OF(summary));
     box(MB_OK | MB_ICONINFORMATION,
-        L"%ls %ls\n\n%ls\n\nSleep uses: %ls\nHibernate: %ls\nHeadset battery in the icon: %ls\n\n"
+        L"%ls %ls\n\n%ls\n\nSleep uses: %ls\nHibernate: %ls\nBluetooth devices battery notification: %ls\n\n"
         L"Settings: %ls\nLog: %ls\n\n"
         L"Tip: you can also run the program with --sleep or --hibernate (for example from a desktop shortcut).",
         APP_NAME, APP_VERSION, summary,
@@ -930,7 +930,7 @@ static void append_radio(HMENU menu, UINT id, const WCHAR *text, BOOL checked)
     InsertMenuItemW(menu, (UINT)GetMenuItemCount(menu), TRUE, &mii);
 }
 
-/* "Headset battery": which device the icon shows, and which it never shows. */
+/* "Bluetooth devices battery notification": which device the icon shows, and which it never shows. */
 static void append_battery_menu(HMENU m)
 {
     HMENU sub = CreatePopupMenu();
@@ -1006,7 +1006,7 @@ static void append_battery_menu(HMENU m)
     }
     AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
     AppendMenuW(sub, MF_STRING, IDM_EDIT_SETTINGS, L"Edit settings...");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Headset battery");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Bluetooth devices battery notification");
 }
 
 static void battery_menu_command(int id)
@@ -1041,7 +1041,7 @@ static void battery_menu_command(int id)
     }
     settings_save_battery(show, include, exclude);
     settings_load(&g_set);
-    app_log(L"Headset battery settings changed from the tray menu");
+    app_log(L"Bluetooth devices battery notification settings changed from the tray menu");
     battery_refresh();
     tray_set(NIM_MODIFY);
 }
@@ -1486,7 +1486,7 @@ static int run_selftest(const WCHAR *out_path)
         TpsBtDevice devs[BT_MAX_DEVICES];
         int n = bt_scan(devs, BT_MAX_DEVICES);
         rep(&r, n >= 0 && n <= BT_MAX_DEVICES, L"Bluetooth battery scan runs (%d device(s) found)", n);
-        rep(&r, defaults.battery_icon == 1 && g_set.battery_icon == 1, L"headset battery icon is on by default");
+        rep(&r, defaults.battery_icon == 1 && g_set.battery_icon == 1, L"battery notification is on by default");
     }
     {
         /* Draw battery icons the way the tray gets them (through a real
@@ -1573,7 +1573,7 @@ static int run_selftest(const WCHAR *out_path)
         rep(&r, wide == 1, L"... also when the file was saved as UTF-16 (%d)", wide);
         swprintf(path, MAX_PATH, L"%lstps-battery-lists-test.ini", tmp_dir);
         rep(&r, settings_selftest_battery_lists(path),
-            L"headset battery Include/Exclude save and load (an old Device= counts as Include)");
+            L"battery notification Include/Exclude save and load (an old Device= counts as Include)");
     }
 
     diag = power_diagnostics(&g_set);

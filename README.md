@@ -72,7 +72,7 @@ recent laptops:
 
 If `powercfg /a` lists **"Standby (S0 Low Power Idle)"**, your PC uses Modern Standby.
 
-## Headset battery in the tray icon
+## Bluetooth devices battery notification
 
 While a Bluetooth headset (for example a CMF / Nothing neckband) is connected, a ring appears
 around the app's tray icon. It empties clockwise from the top as the battery drains:
@@ -96,7 +96,7 @@ disconnecting.
 
 **Which device it shows.** By default only headphones and headsets count: the first connected
 one that reports its battery. A mouse, keyboard, watch or phone is never picked on its own.
-To choose, use **Headset battery** in the tray menu:
+To choose, use **Bluetooth devices battery notification** in the tray menu:
 
 - **Show the battery of**: *Automatic*, or one particular device (which can be any kind of
   device, even a mouse). Picking a device means only that device is ever shown.
@@ -119,8 +119,8 @@ counts as a headset, whether it's connected, its battery level and whether it's 
 - **Sleep now** / **Hibernate now**
 - **Pause shortcuts**: turns all four shortcuts off until you untick it (the icon turns grey)
 - **Start with Windows**
-- **Headset battery**: turn the battery icon on or off, pick which device it shows, or hide
-  devices (see [Headset battery in the tray icon](#headset-battery-in-the-tray-icon))
+- **Bluetooth devices battery notification**: turn the battery icon on or off, pick which device it
+  shows, or hide devices (see [Bluetooth devices battery notification](#bluetooth-devices-battery-notification))
 - **Turn on hibernation…** (only shown when hibernation isn't ready)
 - **Power diagnostics…**: what Windows reports, what the shortcuts will do, your Bluetooth
   devices with their battery levels, and `powercfg /a`
@@ -200,7 +200,7 @@ it. `powercfg /requests` (as admin) shows what is keeping it awake. Also try `De
 in Settings → Bluetooth & devices; if not, the headset doesn't report it to Windows. Then
 open **Power diagnostics…**: under "Bluetooth battery" it lists what the app sees. If your
 headset isn't marked "headset" there, or another device is shown instead, pick your headset in
-the tray menu: **Headset battery → Show the battery of**.
+the tray menu: **Bluetooth devices battery notification → Show the battery of**.
 
 **Sleep only turns the screen off.** On Modern Standby PCs that *is* sleep: the PC keeps
 some background activity, like a phone. `powercfg /sleepstudy` shows how deep it slept.
@@ -257,7 +257,7 @@ major or minor version, change `TPS_VER_MAJOR` / `TPS_VER_MINOR` in `src/version
   administrator window is active.
 - **Sleep:** on Modern Standby PCs, `NtPowerInformation(ScreenOff)`, the call Windows' own
   Start menu uses. On older PCs with S3 sleep, `SetSuspendState(FALSE, …)`.
-- **Headset battery:** Windows keeps the level a Bluetooth headset reports in a device
+- **Bluetooth battery:** Windows keeps the level a Bluetooth headset reports in a device
   property (`{104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2`) on the headset's Hands-Free node. The
   app reads it with CfgMgr32, ties it to the headset's name and "connected" flag through the
   device's container ID. The ring icon is drawn by `src/icons.c`, plain C with no Windows code,
