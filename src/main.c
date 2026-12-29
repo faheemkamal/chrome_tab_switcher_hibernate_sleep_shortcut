@@ -435,13 +435,15 @@ static void build_hook_config(HookConfig *hc)
     ZeroMemory(hc, sizeof *hc);
     hc->notify = g_wnd;
     hc->notify_msg = WM_TPS_HOOKACTION;
-    lstrcpynA(hc->targets, g_set.browsers, (int)sizeof hc->targets);
+    lstrcpynA(hc->targets[TPS_TARGET_BROWSERS], g_set.browsers, (int)sizeof hc->targets[0]);
+    lstrcpynA(hc->targets[TPS_TARGET_SHEETS], g_set.sheet_apps, (int)sizeof hc->targets[0]);
     for (a = 1; a < TPS_ACT_COUNT && hc->nbind < TPS_MAX_BINDINGS; a++) {
         TpsBinding *b = &hc->bind[hc->nbind++];
         b->hk = g_set.hk[a];
         b->action = a;
-        if (a == TPS_ACT_NEXT_TAB || a == TPS_ACT_PREV_TAB) {
-            b->needs_target = 1;
+        if (a != TPS_ACT_HIBERNATE && a != TPS_ACT_SLEEP) {
+            b->needs_target = a == TPS_ACT_NEXT_TAB || a == TPS_ACT_PREV_TAB ? TPS_TARGET_BROWSERS
+                                                                            : TPS_TARGET_SHEETS;
             b->repeat = 1;
             b->enabled = g_set.hk[a].vk != 0;
         } else {
@@ -489,7 +491,7 @@ static void apply_settings(void)
         hook_update(&hc);
     } else if (!hook_start(&hc, &err)) {
         box(MB_OK | MB_ICONERROR,
-            L"Windows refused to install the keyboard hook (error %lu), so the tab shortcuts won't work.\n\n"
+            L"Windows refused to install the keyboard hook (error %lu), so the tab and sheet shortcuts won't work.\n\n"
             L"Sleep and hibernate shortcuts still work.", err);
     }
 }
@@ -818,18 +820,24 @@ static void show_diagnostics(void)
 static void shortcuts_summary(WCHAR *buf, size_t n)
 {
     WCHAR next[64], prev[64], hib[64], slp[64], browsers[512];
+    WCHAR next_sheet[64], prev_sheet[64], sheet_apps[512];
     hotkey_text(TPS_ACT_NEXT_TAB, next, COUNT_OF(next));
     hotkey_text(TPS_ACT_PREV_TAB, prev, COUNT_OF(prev));
     hotkey_text(TPS_ACT_HIBERNATE, hib, COUNT_OF(hib));
     hotkey_text(TPS_ACT_SLEEP, slp, COUNT_OF(slp));
-    settings_browsers_text(&g_set, browsers, COUNT_OF(browsers));
+    hotkey_text(TPS_ACT_NEXT_SHEET, next_sheet, COUNT_OF(next_sheet));
+    hotkey_text(TPS_ACT_PREV_SHEET, prev_sheet, COUNT_OF(prev_sheet));
+    settings_list_text(g_set.browsers, browsers, COUNT_OF(browsers));
+    settings_list_text(g_set.sheet_apps, sheet_apps, COUNT_OF(sheet_apps));
     swprintf(buf, n,
              L"    %ls  -  next tab\n"
              L"    %ls  -  previous tab\n"
              L"    %ls  -  hibernate\n"
-             L"    %ls  -  sleep\n\n"
-             L"Tab switching works in: %ls\n(in other programs those keys work as usual)",
-             next, prev, hib, slp, browsers);
+             L"    %ls  -  sleep\n"
+             L"    %ls  -  next Excel sheet\n"
+             L"    %ls  -  previous Excel sheet\n\n"
+             L"Tab switching works in: %.400ls\nSheet switching works in: %.400ls\n(in other programs those keys work as usual)",
+             next, prev, hib, slp, next_sheet, prev_sheet, browsers, sheet_apps);
 }
 
 static const WCHAR *hibernate_status_text(void)
@@ -850,7 +858,7 @@ static const WCHAR *hibernate_status_text(void)
 
 static void show_about(void)
 {
-    WCHAR summary[1400], battery_text[200];
+    WCHAR summary[1800], battery_text[200];
     TpsPowerCaps caps;
     power_get_caps(&caps);
     if (!g_set.battery_icon)
@@ -872,7 +880,7 @@ static void show_about(void)
 
 static void show_welcome(void)
 {
-    WCHAR summary[1400];
+    WCHAR summary[1800];
     TpsPowerCaps caps;
     const WCHAR *note = L"";
 
@@ -1073,6 +1081,8 @@ static void show_menu(int x, int y)
     append_info_item(m, TPS_ACT_PREV_TAB);
     append_info_item(m, TPS_ACT_HIBERNATE);
     append_info_item(m, TPS_ACT_SLEEP);
+    append_info_item(m, TPS_ACT_NEXT_SHEET);
+    append_info_item(m, TPS_ACT_PREV_SHEET);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_SLEEP_NOW, L"Sleep now");
     AppendMenuW(m, MF_STRING, IDM_HIBERNATE_NOW, L"Hibernate now");
@@ -1435,7 +1445,9 @@ static int run_selftest(const WCHAR *out_path)
 
     settings_defaults(&defaults);
     rep(&r, defaults.hk[TPS_ACT_HIBERNATE].vk == 'H' && defaults.hk[TPS_ACT_SLEEP].vk == 'S' &&
-                defaults.hk[TPS_ACT_PREV_TAB].vk == VK_LEFT,
+                defaults.hk[TPS_ACT_PREV_TAB].vk == VK_LEFT &&
+                defaults.hk[TPS_ACT_NEXT_SHEET].vk == VK_END && defaults.hk[TPS_ACT_NEXT_SHEET].mods == MOD_CONTROL &&
+                defaults.hk[TPS_ACT_PREV_SHEET].vk == VK_HOME && defaults.hk[TPS_ACT_PREV_SHEET].mods == MOD_CONTROL,
         L"default shortcuts");
 
     settings_load(&g_set);
@@ -1472,10 +1484,10 @@ static int run_selftest(const WCHAR *out_path)
 
     g_wnd = NULL;
     ZeroMemory(&hc, sizeof hc);
-    lstrcpynA(hc.targets, "chrome.exe", (int)sizeof hc.targets);
+    lstrcpynA(hc.targets[TPS_TARGET_BROWSERS], "chrome.exe", (int)sizeof hc.targets[0]);
     hc.bind[0].hk = defaults.hk[TPS_ACT_NEXT_TAB];
     hc.bind[0].action = TPS_ACT_NEXT_TAB;
-    hc.bind[0].needs_target = 1;
+    hc.bind[0].needs_target = TPS_TARGET_BROWSERS;
     hc.bind[0].repeat = 1;
     hc.bind[0].enabled = 1;
     hc.nbind = 1;

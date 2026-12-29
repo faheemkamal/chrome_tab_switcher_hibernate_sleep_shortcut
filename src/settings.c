@@ -9,6 +9,7 @@
 #include <shlobj.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -78,13 +79,38 @@ static const char BATTERY_SECTION[] =
     ";        or number (the percentage).\r\n"
     "Style=ring\r\n";
 
+/* Added after 1.1.8; also appended to settings files made by older versions. */
+static const char EXCEL_SECTION[] =
+    "\r\n"
+    "[Excel]\r\n"
+    "; Switch worksheets. On laptops whose Left / Right arrows double as Home /\r\n"
+    "; End, Ctrl+Home and Ctrl+End are Ctrl+Fn+Left and Ctrl+Fn+Right.\r\n"
+    "; These replace Excel's own Ctrl+Home (go to A1) and Ctrl+End (last cell).\r\n"
+    "; Leave them empty to turn this off, or use e.g. Ctrl+Alt+Right / Ctrl+Alt+Left.\r\n"
+    "NextSheet=Ctrl+End\r\n"
+    "PreviousSheet=Ctrl+Home\r\n"
+    "; Programs in which they work (sends Ctrl+PageDown / Ctrl+PageUp).\r\n"
+    "Programs=excel.exe\r\n";
+
 /* Default text for each action's shortcut */
 static const char *const DEFAULT_HOTKEY[TPS_ACT_COUNT] = {
-    "", "Ctrl+Alt+Right", "Ctrl+Alt+Left", "Ctrl+Alt+H", "Ctrl+Alt+S"
+    "", "Ctrl+Alt+Right", "Ctrl+Alt+Left", "Ctrl+Alt+H", "Ctrl+Alt+S",
+    "Ctrl+End", "Ctrl+Home"
 };
 static const WCHAR *const HOTKEY_KEY[TPS_ACT_COUNT] = {
-    L"", L"NextTab", L"PreviousTab", L"Hibernate", L"Sleep"
+    L"", L"NextTab", L"PreviousTab", L"Hibernate", L"Sleep",
+    L"NextSheet", L"PreviousSheet"
 };
+
+static int is_sheet_action(int a)
+{
+    return a == TPS_ACT_NEXT_SHEET || a == TPS_ACT_PREV_SHEET;
+}
+
+static int is_tab_action(int a)
+{
+    return a == TPS_ACT_NEXT_TAB || a == TPS_ACT_PREV_TAB;
+}
 
 static BOOL file_exists(const WCHAR *path)
 {
@@ -146,6 +172,8 @@ const WCHAR *settings_action_name(int action)
     case TPS_ACT_PREV_TAB: return L"Previous tab";
     case TPS_ACT_HIBERNATE: return L"Hibernate";
     case TPS_ACT_SLEEP: return L"Sleep";
+    case TPS_ACT_NEXT_SHEET: return L"Next Excel sheet";
+    case TPS_ACT_PREV_SHEET: return L"Previous Excel sheet";
     default: return L"";
     }
 }
@@ -158,9 +186,9 @@ void settings_hotkey_text(const TpsHotkey *hk, WCHAR *buf, size_t n)
         buf[0] = 0;
 }
 
-void settings_browsers_text(const Settings *s, WCHAR *buf, size_t n)
+void settings_list_text(const char *list, WCHAR *buf, size_t n)
 {
-    if (!MultiByteToWideChar(CP_UTF8, 0, s->browsers, -1, buf, (int)n) && n)
+    if (!MultiByteToWideChar(CP_UTF8, 0, list, -1, buf, (int)n) && n)
         buf[0] = 0;
     if (n)
         buf[n - 1] = 0;
@@ -174,6 +202,7 @@ void settings_defaults(Settings *s)
     for (a = 1; a < TPS_ACT_COUNT; a++)
         tps_parse_hotkey(DEFAULT_HOTKEY[a], &s->hk[a], err, sizeof err);
     strcpy(s->browsers, "chrome.exe");
+    strcpy(s->sheet_apps, "excel.exe");
     s->sleep_method = TPS_SLEEP_AUTO;
     s->delay_ms = 500;
     s->battery_icon = 1;
@@ -189,29 +218,18 @@ static void write_default_file(void)
         DWORD written;
         WriteFile(f, DEFAULT_FILE, (DWORD)(sizeof DEFAULT_FILE - 1), &written, NULL);
         WriteFile(f, BATTERY_SECTION, (DWORD)(sizeof BATTERY_SECTION - 1), &written, NULL);
+        WriteFile(f, EXCEL_SECTION, (DWORD)(sizeof EXCEL_SECTION - 1), &written, NULL);
         CloseHandle(f);
         app_log(L"Created %ls", g_ini);
     }
 }
 
-/* Settings files made by older versions lack the newer sections: append
- * them (with their comments) so they show up in "Edit settings". */
-static void add_missing_sections(void)
+static void add_section(const WCHAR *name, const char *text)
 {
-    WCHAR names[2048];
-    const WCHAR *p;
     BYTE bom[2] = { 0, 0 };
     DWORD got = 0, written;
-    HANDLE f;
-    DWORD n = GetPrivateProfileSectionNamesW(names, 2048, g_ini);
-
-    if (n == 0 || n >= 2046)
-        return;
-    for (p = names; *p; p += wcslen(p) + 1)
-        if (!_wcsicmp(p, L"Battery"))
-            return;
-
-    f = CreateFileW(g_ini, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    int bytes = (int)strlen(text);
+    HANDLE f = CreateFileW(g_ini, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return;
     ReadFile(f, bom, 2, &got, NULL);
@@ -222,15 +240,41 @@ static void add_missing_sections(void)
         return;
     if (got == 2 && bom[0] == 0xFF && bom[1] == 0xFE) {
         /* the file was saved as UTF-16: append in UTF-16 too */
-        WCHAR wide[sizeof BATTERY_SECTION];
-        int len = MultiByteToWideChar(CP_UTF8, 0, BATTERY_SECTION, -1, wide, (int)(sizeof wide / sizeof wide[0]));
-        if (len > 1)
-            WriteFile(f, wide, (DWORD)((len - 1) * sizeof(WCHAR)), &written, NULL);
+        WCHAR *wide = (WCHAR *)malloc((size_t)bytes * sizeof(WCHAR));
+        if (wide) {
+            int len = MultiByteToWideChar(CP_UTF8, 0, text, bytes, wide, bytes);
+            if (len > 0)
+                WriteFile(f, wide, (DWORD)(len * sizeof(WCHAR)), &written, NULL);
+            free(wide);
+        }
     } else {
-        WriteFile(f, BATTERY_SECTION, (DWORD)(sizeof BATTERY_SECTION - 1), &written, NULL);
+        WriteFile(f, text, (DWORD)bytes, &written, NULL);
     }
     CloseHandle(f);
-    app_log(L"Added the [Battery] section to %ls", g_ini);
+    app_log(L"Added the [%ls] section to %ls", name, g_ini);
+}
+
+/* Settings files made by older versions lack the newer sections: append
+ * them (with their comments) so they show up in "Edit settings". */
+static void add_missing_sections(void)
+{
+    WCHAR names[2048];
+    const WCHAR *p;
+    BOOL battery = FALSE, excel = FALSE;
+    DWORD n = GetPrivateProfileSectionNamesW(names, 2048, g_ini);
+
+    if (n == 0 || n >= 2046)
+        return;
+    for (p = names; *p; p += wcslen(p) + 1) {
+        if (!_wcsicmp(p, L"Battery"))
+            battery = TRUE;
+        if (!_wcsicmp(p, L"Excel"))
+            excel = TRUE;
+    }
+    if (!battery)
+        add_section(L"Battery", BATTERY_SECTION);
+    if (!excel)
+        add_section(L"Excel", EXCEL_SECTION);
 }
 
 /* Reads a value, dropping a trailing " ; comment" and surrounding blanks. */
@@ -288,7 +332,7 @@ void settings_load(Settings *s)
     for (a = 1; a < TPS_ACT_COUNT; a++) {
         TpsHotkey hk;
         MultiByteToWideChar(CP_UTF8, 0, DEFAULT_HOTKEY[a], -1, wdef, 64);
-        read_value(L"Shortcuts", HOTKEY_KEY[a], wdef, text, sizeof text);
+        read_value(is_sheet_action(a) ? L"Excel" : L"Shortcuts", HOTKEY_KEY[a], wdef, text, sizeof text);
         if (tps_parse_hotkey(text, &hk, err, sizeof err)) {
             s->hk[a] = hk;
         } else {
@@ -298,9 +342,12 @@ void settings_load(Settings *s)
         }
     }
 
-    /* The same shortcut twice? Keep the first one. */
+    /* The same shortcut twice? Keep the first one. (Tabs and sheets may share
+     * one: they work in different programs.) */
     for (a = 1; a < TPS_ACT_COUNT; a++) {
         for (b = 1; b < a; b++) {
+            if (is_sheet_action(a) && is_tab_action(b))
+                continue;
             if (s->hk[a].vk && s->hk[a].vk == s->hk[b].vk && s->hk[a].mods == s->hk[b].mods) {
                 settings_hotkey_text(&s->hk[a], wdef, 64);
                 add_problem(s, L"%ls and %ls both use %ls; %ls is turned off.",
@@ -314,6 +361,8 @@ void settings_load(Settings *s)
     read_value(L"Tabs", L"Browsers", L"chrome.exe", s->browsers, sizeof s->browsers);
     if (!s->browsers[0])
         add_problem(s, L"Browsers is empty, so the tab shortcuts will never switch tabs.");
+
+    read_value(L"Excel", L"Programs", L"excel.exe", s->sheet_apps, sizeof s->sheet_apps);
 
     read_value(L"Power", L"SleepMethod", L"auto", text, sizeof text);
     s->sleep_method = tps_parse_sleep_method(text);
@@ -347,9 +396,10 @@ void settings_load(Settings *s)
         app_log(L"Settings problems:\n%ls", s->problems);
 }
 
-/* Self-test: an old settings file (no [Battery]) must get the section
- * exactly once, also over repeated starts, also when saved as UTF-16.
- * Returns how many [Battery] sections the file ends up with, or -1. */
+/* Self-test: an old settings file (no [Battery], no [Excel]) must get
+ * each section exactly once, also over repeated starts, also when saved as UTF-16.
+ * Returns how many [Battery] sections the file ends up with, or -1 (also if
+ * [Excel] is not there exactly once). */
 int settings_selftest_migration(const WCHAR *path, BOOL utf16)
 {
     WCHAR saved[MAX_PATH], next[64];
@@ -357,7 +407,7 @@ int settings_selftest_migration(const WCHAR *path, BOOL utf16)
     HANDLE f;
     DWORD written, size, got = 0, i;
     BYTE *data;
-    int count = 0;
+    int count = 0, excel = 0;
 
     lstrcpynW(saved, g_ini, MAX_PATH);
     lstrcpynW(g_ini, path, MAX_PATH);
@@ -401,9 +451,17 @@ int settings_selftest_migration(const WCHAR *path, BOOL utf16)
     for (i = 0; i + 18 <= got; i += 2) /* ... or as UTF-16 */
         if (!memcmp(data + i, L"[Battery]", 18))
             count++;
+    for (i = 0; i + 7 <= got; i++)
+        if (!memcmp(data + i, "[Excel]", 7))
+            excel++;
+    for (i = 0; i + 14 <= got; i += 2)
+        if (!memcmp(data + i, L"[Excel]", 14))
+            excel++;
     free(data);
     /* the file must still read correctly, and the new setting must load */
-    if (lstrcmpW(next, L"Ctrl+Alt+Right") != 0 || tmp.battery_icon != 1)
+    if (lstrcmpW(next, L"Ctrl+Alt+Right") != 0 || tmp.battery_icon != 1 || excel != 1 ||
+        tmp.hk[TPS_ACT_NEXT_SHEET].vk != VK_END || tmp.hk[TPS_ACT_PREV_SHEET].vk != VK_HOME ||
+        strcmp(tmp.sheet_apps, "excel.exe") != 0)
         return -1;
     return count;
 }

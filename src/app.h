@@ -42,7 +42,8 @@
 /* ---------------- settings.c ---------------- */
 typedef struct {
     TpsHotkey hk[TPS_ACT_COUNT];   /* indexed by TPS_ACT_* */
-    char browsers[1024];           /* UTF-8 program list */
+    char browsers[1024];           /* UTF-8 program list for the tab shortcuts */
+    char sheet_apps[1024];         /* UTF-8 program list for the sheet shortcuts */
     int sleep_method;              /* TPS_SLEEP_* */
     int delay_ms;                  /* wait after the keys are released */
     int battery_icon;              /* show a Bluetooth headset's battery in the icon */
@@ -62,7 +63,7 @@ int  settings_get_state(const WCHAR *key, int def);
 void settings_set_state(const WCHAR *key, int value);
 void settings_hotkey_text(const TpsHotkey *hk, WCHAR *buf, size_t n);
 const WCHAR *settings_action_name(int action);
-void settings_browsers_text(const Settings *s, WCHAR *buf, size_t n);
+void settings_list_text(const char *list, WCHAR *buf, size_t n); /* a program list as UTF-16 */
 int settings_selftest_migration(const WCHAR *path, BOOL utf16);
 /* Saves the [Battery] choices made in the tray menu (drops the old Device= key). */
 void settings_save_battery(int show_in_icon, const char *include, const char *exclude);
@@ -73,7 +74,7 @@ const WCHAR *app_version(void);
 typedef struct {
     TpsBinding bind[TPS_MAX_BINDINGS];
     int nbind;
-    char targets[1024];  /* UTF-8 program list, "*" = every program */
+    char targets[TPS_TARGET_COUNT][1024]; /* per TPS_TARGET_*: UTF-8 program list, "*" = every program */
     HWND notify;         /* receives notify_msg with wParam = action */
     UINT notify_msg;
 } HookConfig;

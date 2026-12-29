@@ -340,12 +340,13 @@ static void push_mask(TpsResult *r)
     push_key(r, TPS_VK_MASK, 1);
 }
 
-void tps_build_tab_switch(TpsEngine *e, int dir, const TpsMods *m, TpsResult *out)
+/* Types Ctrl+<vk> or Ctrl+Shift+<vk>, given which modifiers are held. */
+static void build_ctrl_key(TpsEngine *e, unsigned vk, int want_shift, const TpsMods *m, TpsResult *out)
 {
     int shift_down = m->lshift || m->rshift;
     int pressed_ctrl = 0, pressed_shift = 0, released_lshift = 0, released_rshift = 0;
 
-    /* 1. Alt/Win would turn Ctrl+Tab into something else (Ctrl+Alt+Tab opens
+    /* 1. Alt/Win would turn the keys into something else (Ctrl+Alt+Tab opens
      *    the Windows task switcher), so let go of them first. The mask key
      *    keeps the app from treating that release as an Alt "tap". */
     if (m->lalt || m->ralt || m->lwin || m->rwin)
@@ -355,11 +356,11 @@ void tps_build_tab_switch(TpsEngine *e, int dir, const TpsMods *m, TpsResult *ou
     if (m->lwin) push_key(out, TPS_VK_LWIN, 1);
     if (m->rwin) push_key(out, TPS_VK_RWIN, 1);
 
-    /* 2. Shift: none for "next", held for "previous". */
-    if (dir > 0 && shift_down) {
+    /* 2. Shift: held only if the keys to type include it. */
+    if (!want_shift && shift_down) {
         if (m->lshift) { push_key(out, TPS_VK_LSHIFT, 1); released_lshift = 1; }
         if (m->rshift) { push_key(out, TPS_VK_RSHIFT, 1); released_rshift = 1; }
-    } else if (dir < 0 && !shift_down) {
+    } else if (want_shift && !shift_down) {
         push_key(out, TPS_VK_LSHIFT, 0);
         pressed_shift = 1;
     }
@@ -370,9 +371,9 @@ void tps_build_tab_switch(TpsEngine *e, int dir, const TpsMods *m, TpsResult *ou
         pressed_ctrl = 1;
     }
 
-    /* 4. Tab */
-    push_key(out, TPS_VK_TAB, 0);
-    push_key(out, TPS_VK_TAB, 1);
+    /* 4. The key itself */
+    push_key(out, vk, 0);
+    push_key(out, vk, 1);
 
     /* 5. Put Ctrl and Shift back the way the user is holding them. */
     if (pressed_ctrl) push_key(out, TPS_VK_LCONTROL, 1);
@@ -390,6 +391,16 @@ void tps_build_tab_switch(TpsEngine *e, int dir, const TpsMods *m, TpsResult *ou
     if (m->rwin) { push_key(out, TPS_VK_RWIN, 0); e->mask_on_release[TPS_VK_RWIN] = 1; }
 }
 
+void tps_build_tab_switch(TpsEngine *e, int dir, const TpsMods *m, TpsResult *out)
+{
+    build_ctrl_key(e, TPS_VK_TAB, dir < 0, m, out);
+}
+
+void tps_build_sheet_switch(TpsEngine *e, int dir, const TpsMods *m, TpsResult *out)
+{
+    build_ctrl_key(e, dir > 0 ? TPS_VK_NEXT : TPS_VK_PRIOR, 0, m, out);
+}
+
 static void run_binding(TpsEngine *e, const TpsBinding *b, const TpsMods *m, TpsResult *out)
 {
     switch (b->action) {
@@ -398,6 +409,12 @@ static void run_binding(TpsEngine *e, const TpsBinding *b, const TpsMods *m, Tps
         break;
     case TPS_ACT_PREV_TAB:
         tps_build_tab_switch(e, -1, m, out);
+        break;
+    case TPS_ACT_NEXT_SHEET:
+        tps_build_sheet_switch(e, +1, m, out);
+        break;
+    case TPS_ACT_PREV_SHEET:
+        tps_build_sheet_switch(e, -1, m, out);
         break;
     default:
         out->action = b->action;
@@ -463,8 +480,8 @@ void tps_engine_key(TpsEngine *e, unsigned vk, int is_up, const TpsMods *m,
         const TpsBinding *b = &e->bind[i];
         if (!b->enabled || b->hk.vk != vk || b->hk.mods != bits)
             continue;
-        if (b->needs_target && target && !target(ctx))
-            return; /* another program is active: let the key through */
+        if (b->needs_target && target && !target(b->needs_target, ctx))
+            continue; /* another program is active; a later binding may still match */
         e->held[vk] = (unsigned char)(i + 1);
         out->swallow = 1;
         run_binding(e, b, m, out);

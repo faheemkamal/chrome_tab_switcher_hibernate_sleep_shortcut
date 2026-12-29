@@ -18,6 +18,8 @@
 
 /* Win32 virtual-key codes used by the core */
 #define TPS_VK_TAB      0x09u
+#define TPS_VK_PRIOR    0x21u /* Page Up */
+#define TPS_VK_NEXT     0x22u /* Page Down */
 #define TPS_VK_SHIFT    0x10u
 #define TPS_VK_CONTROL  0x11u
 #define TPS_VK_MENU     0x12u
@@ -57,13 +59,23 @@ enum {
     TPS_ACT_PREV_TAB,
     TPS_ACT_HIBERNATE,
     TPS_ACT_SLEEP,
+    TPS_ACT_NEXT_SHEET,
+    TPS_ACT_PREV_SHEET,
     TPS_ACT_COUNT
+};
+
+/* Which programs a binding works in */
+enum {
+    TPS_TARGET_ANY = 0,   /* everywhere */
+    TPS_TARGET_BROWSERS,  /* tab switching */
+    TPS_TARGET_SHEETS,    /* worksheet switching (Excel) */
+    TPS_TARGET_COUNT
 };
 
 typedef struct {
     TpsHotkey hk;
     int action;        /* TPS_ACT_* */
-    int needs_target;  /* only act when the target program (browser) is in front */
+    int needs_target;  /* TPS_TARGET_*: only act when one of those programs is in front */
     int repeat;        /* act again on keyboard auto-repeat while held */
     int enabled;       /* 0 = the keyboard hook ignores this binding */
 } TpsBinding;
@@ -99,8 +111,9 @@ typedef struct {
     unsigned char mask_on_release[256];
 } TpsEngine;
 
-/* Returns non-zero when the target program is the active window. */
-typedef int (*TpsTargetFn)(void *ctx);
+/* Returns non-zero when one of the programs of that TPS_TARGET_* is the
+ * active window. */
+typedef int (*TpsTargetFn)(int which, void *ctx);
 
 void tps_engine_init(TpsEngine *e);
 void tps_engine_reset_state(TpsEngine *e);
@@ -116,6 +129,9 @@ void tps_engine_key(TpsEngine *e, unsigned vk, int is_up, const TpsMods *mods,
 /* Builds the keys that switch to the next (dir > 0) or previous (dir < 0)
  * tab, i.e. Ctrl+Tab / Ctrl+Shift+Tab, given which modifiers are held. */
 void tps_build_tab_switch(TpsEngine *e, int dir, const TpsMods *mods, TpsResult *out);
+
+/* The same for worksheets: Ctrl+PageDown (dir > 0) or Ctrl+PageUp (dir < 0). */
+void tps_build_sheet_switch(TpsEngine *e, int dir, const TpsMods *mods, TpsResult *out);
 
 unsigned tps_mods_bits(const TpsMods *m);
 int tps_is_modifier_vk(unsigned vk);

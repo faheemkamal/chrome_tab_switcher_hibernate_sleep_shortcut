@@ -8,6 +8,8 @@ A tiny Windows 10/11 tray app: one small `.exe`, nothing to install, no runtime 
 | **Ctrl + Alt + ←** | switch to the previous Chrome tab |
 | **Ctrl + Alt + H** | hibernate |
 | **Ctrl + Alt + S** | sleep |
+| **Ctrl + Fn + →** | next sheet in Excel (Ctrl + End) |
+| **Ctrl + Fn + ←** | previous sheet in Excel (Ctrl + Home) |
 
 And while a Bluetooth headset is connected, a **battery ring** around the tray icon shows how full it is.
 
@@ -114,10 +116,23 @@ counts as a headset, whether it's connected, its battery level and whether it's 
 - Keep holding Ctrl+Alt and tap the arrow repeatedly, or hold it down, to move several tabs.
 - Want Edge, Brave or Firefox too? Add them to `Browsers=` in the settings (see below).
 
+## Switching sheets in Excel
+
+While **Excel** is the active window, Ctrl+End and Ctrl+Home type Excel's own sheet shortcuts,
+Ctrl+PageDown and Ctrl+PageUp. On laptops whose ← / → keys double as Home / End, that means
+**Ctrl+Fn+→** and **Ctrl+Fn+←**. (Windows never sees the Fn key itself, only the Home or End it
+produces.)
+
+- They replace Excel's own Ctrl+Home (go to cell A1) and Ctrl+End (go to the last cell).
+  Ctrl+Shift+Home / End still select as usual, and other programs are not affected.
+- Doesn't your Fn+← / → give Home / End? Set other shortcuts under `[Excel]` in the settings, for
+  example `NextSheet=Ctrl+Alt+Right` and `PreviousSheet=Ctrl+Alt+Left`. They may be the same as
+  the Chrome tab shortcuts.
+
 ## Tray menu
 
 - **Sleep now** / **Hibernate now**
-- **Pause shortcuts**: turns all four shortcuts off until you untick it (the icon turns grey)
+- **Pause shortcuts**: turns all shortcuts off until you untick it (the icon turns grey)
 - **Start with Windows**
 - **Bluetooth devices battery notification**: turn the battery icon on or off, pick which device it
   shows, or hide devices (see [Bluetooth devices battery notification](#bluetooth-devices-battery-notification))
@@ -160,6 +175,13 @@ Include=
 Exclude=
 ; ring (the app's icon inside a battery ring) or number (the percentage)
 Style=ring
+
+[Excel]
+; switch worksheets (sends Ctrl+PageDown / Ctrl+PageUp)
+NextSheet=Ctrl+End
+PreviousSheet=Ctrl+Home
+; programs where they work (comma-separated)
+Programs=excel.exe
 ```
 
 Shortcuts can use `Ctrl`, `Alt`, `Shift` and `Win` with keys such as `A`–`Z`, `0`–`9`,

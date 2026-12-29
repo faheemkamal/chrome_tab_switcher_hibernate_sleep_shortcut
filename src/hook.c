@@ -27,7 +27,7 @@ static volatile LONG g_paused;
 /* Foreground-process cache (hook thread only) */
 static DWORD g_cache_pid, g_cache_tick;
 static HWND g_cache_hwnd;
-static int g_cache_result;
+static int g_cache_result[TPS_TARGET_COUNT];
 
 static BOOL is_extended_key(WORD vk)
 {
@@ -76,15 +76,18 @@ static void read_mods(TpsMods *m)
     m->rwin = (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
 }
 
-/* Is the active window one of the configured programs? */
-static int target_active(void *ctx)
+/* Is the active window one of the programs configured for this TPS_TARGET_*? */
+static int target_active(int which, void *ctx)
 {
     HWND fg;
     DWORD pid = 0, now;
-    int result = 0;
+    int result[TPS_TARGET_COUNT] = { 0 };
+    int t;
     (void)ctx;
 
-    if (tps_list_matches_all(g_cfg.targets))
+    if (which <= TPS_TARGET_ANY || which >= TPS_TARGET_COUNT)
+        return which == TPS_TARGET_ANY;
+    if (tps_list_matches_all(g_cfg.targets[which]))
         return 1;
     fg = GetForegroundWindow();
     if (!fg)
@@ -95,7 +98,7 @@ static int target_active(void *ctx)
 
     now = GetTickCount();
     if (pid == g_cache_pid && fg == g_cache_hwnd && now - g_cache_tick < 2000)
-        return g_cache_result;
+        return g_cache_result[which];
 
     {
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -105,7 +108,8 @@ static int target_active(void *ctx)
             if (QueryFullProcessImageNameW(h, 0, path, &len)) {
                 char u8[MAX_PATH * 6];
                 if (WideCharToMultiByte(CP_UTF8, 0, path, -1, u8, (int)sizeof u8, NULL, NULL))
-                    result = tps_name_in_list(g_cfg.targets, u8);
+                    for (t = 1; t < TPS_TARGET_COUNT; t++)
+                        result[t] = tps_name_in_list(g_cfg.targets[t], u8);
             }
             CloseHandle(h);
         }
@@ -113,8 +117,8 @@ static int target_active(void *ctx)
     g_cache_pid = pid;
     g_cache_hwnd = fg;
     g_cache_tick = now;
-    g_cache_result = result;
-    return result;
+    memcpy(g_cache_result, result, sizeof result);
+    return result[which];
 }
 
 static LRESULT CALLBACK ll_keyboard_proc(int code, WPARAM wp, LPARAM lp)
@@ -141,8 +145,10 @@ static LRESULT CALLBACK ll_keyboard_proc(int code, WPARAM wp, LPARAM lp)
 
 static void apply_config(const HookConfig *c)
 {
+    int t;
     g_cfg = *c;
-    g_cfg.targets[sizeof g_cfg.targets - 1] = 0;
+    for (t = 0; t < TPS_TARGET_COUNT; t++)
+        g_cfg.targets[t][sizeof g_cfg.targets[t] - 1] = 0;
     tps_engine_set_bindings(&g_engine, c->bind, c->nbind);
     g_cache_pid = 0;
     g_cache_hwnd = NULL;
