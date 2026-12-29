@@ -126,8 +126,8 @@ produces.)
 - They replace Excel's own Ctrl+Home (go to cell A1) and Ctrl+End (go to the last cell).
   Ctrl+Shift+Home / End still select as usual, and other programs are not affected.
 - Doesn't your Fn+← / → give Home / End? Set other shortcuts under `[Excel]` in the settings, for
-  example `NextSheet=Ctrl+Alt+Right` and `PreviousSheet=Ctrl+Alt+Left`. They may be the same as
-  the Chrome tab shortcuts.
+  example `NextSheet=Ctrl+Alt+Down` and `PreviousSheet=Ctrl+Alt+Up`. Pick keys that no Excel
+  add-in of yours uses already.
 
 ## Tray menu
 

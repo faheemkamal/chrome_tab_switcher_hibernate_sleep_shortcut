@@ -86,7 +86,7 @@ static const char EXCEL_SECTION[] =
     "; Switch worksheets. On laptops whose Left / Right arrows double as Home /\r\n"
     "; End, Ctrl+Home and Ctrl+End are Ctrl+Fn+Left and Ctrl+Fn+Right.\r\n"
     "; These replace Excel's own Ctrl+Home (go to A1) and Ctrl+End (last cell).\r\n"
-    "; Leave them empty to turn this off, or use e.g. Ctrl+Alt+Right / Ctrl+Alt+Left.\r\n"
+    "; Leave them empty to turn this off, or use e.g. Ctrl+Alt+Down / Ctrl+Alt+Up.\r\n"
     "NextSheet=Ctrl+End\r\n"
     "PreviousSheet=Ctrl+Home\r\n"
     "; Programs in which they work (sends Ctrl+PageDown / Ctrl+PageUp).\r\n"
