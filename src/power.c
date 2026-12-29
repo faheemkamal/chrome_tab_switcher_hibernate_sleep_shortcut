@@ -530,8 +530,12 @@ WCHAR *power_diagnostics(const Settings *s)
     }
     settings_hotkey_text(&s->hk[TPS_ACT_NEXT_TAB], hk, 64);
     settings_hotkey_text(&s->hk[TPS_ACT_PREV_TAB], hk2, 64);
-    settings_browsers_text(s, browsers, 512);
+    settings_list_text(s->browsers, browsers, 512);
     wb_printf(&b, L"  Tabs (%ls / %ls): in %ls\r\n", hk, hk2, browsers);
+    settings_hotkey_text(&s->hk[TPS_ACT_NEXT_SHEET], hk, 64);
+    settings_hotkey_text(&s->hk[TPS_ACT_PREV_SHEET], hk2, 64);
+    settings_list_text(s->sheet_apps, browsers, 512);
+    wb_printf(&b, L"  Sheets (%ls / %ls): in %ls\r\n", hk, hk2, browsers);
 
     /* Bluetooth battery: what the tray icon can show */
     {

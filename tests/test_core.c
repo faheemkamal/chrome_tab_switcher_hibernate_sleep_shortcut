@@ -37,6 +37,8 @@ static int g_failures, g_checks;
 /* Key codes used in tests */
 #define VK_LEFT  0x25u
 #define VK_RIGHT 0x27u
+#define VK_END   0x23u
+#define VK_HOME  0x24u
 #define VK_H     0x48u
 #define VK_A     0x41u
 
@@ -232,11 +234,11 @@ typedef struct {
     int invariant_broken;
 } Sim;
 
-static int sim_target(void *ctx)
+static int sim_target(int which, void *ctx)
 {
     Sim *s = (Sim *)ctx;
     s->target_queries++;
-    return s->target;
+    return s->target == which;
 }
 
 static int is_alt_or_win(unsigned vk)
@@ -574,7 +576,61 @@ static void test_engine(void)
     CHECK_EQ_INT(s.invariant_broken, 0);
     CHECK(!any_down(&s));
 
-    /* 20. Injected key sequences always fit */
+    /* 20. Excel: Ctrl+End / Ctrl+Home -> Ctrl+PageDown / Ctrl+PageUp */
+    {
+        TpsBinding c[4];
+        memset(c, 0, sizeof c);
+        c[0].hk.mods = CTRL; c[0].hk.vk = VK_END; c[0].action = TPS_ACT_NEXT_SHEET;
+        c[1].hk.mods = CTRL; c[1].hk.vk = VK_HOME; c[1].action = TPS_ACT_PREV_SHEET;
+        c[0].needs_target = c[1].needs_target = TPS_TARGET_SHEETS;
+        c[0].repeat = c[1].repeat = c[0].enabled = c[1].enabled = 1;
+        sim_init(&s, c, 2);
+        s.target = TPS_TARGET_SHEETS;
+        down(&s, TPS_VK_LCONTROL);
+        tap(&s, VK_END); tap(&s, VK_END); tap(&s, VK_HOME);
+        up(&s, TPS_VK_LCONTROL);
+        CHECK_EQ_INT(count_down(&s, TPS_VK_NEXT, 1, CTRL), 2);
+        CHECK_EQ_INT(count_down(&s, TPS_VK_PRIOR, 1, CTRL), 1);
+        CHECK_EQ_INT(count_down(&s, VK_END, 0, 0) + count_down(&s, VK_HOME, 0, 0), 0);
+        expect_clean(&s, "sheets");
+
+        /* plain Home, and Ctrl+Shift+End (select to the last cell), stay Excel's */
+        sim_init(&s, c, 2);
+        s.target = TPS_TARGET_SHEETS;
+        tap(&s, VK_HOME);
+        down(&s, TPS_VK_LCONTROL); down(&s, TPS_VK_LSHIFT);
+        tap(&s, VK_END);
+        up(&s, TPS_VK_LSHIFT); up(&s, TPS_VK_LCONTROL);
+        CHECK_EQ_INT(count_down(&s, VK_HOME, 1, 0), 1);
+        CHECK_EQ_INT(count_down(&s, VK_END, 1, CTRL | SHIFT), 1);
+        CHECK_EQ_INT(count_down(&s, TPS_VK_NEXT, 0, 0) + count_down(&s, TPS_VK_PRIOR, 0, 0), 0);
+
+        /* in the browser, Ctrl+End is still Ctrl+End */
+        sim_init(&s, c, 2);
+        s.target = TPS_TARGET_BROWSERS;
+        down(&s, TPS_VK_LCONTROL); tap(&s, VK_END); up(&s, TPS_VK_LCONTROL);
+        CHECK_EQ_INT(count_down(&s, VK_END, 1, CTRL), 1);
+        CHECK_EQ_INT(count_down(&s, TPS_VK_NEXT, 0, 0), 0);
+
+        /* the same shortcut for tabs and sheets: the active program decides */
+        memset(c, 0, sizeof c);
+        c[0].hk.mods = c[1].hk.mods = CTRL | TPS_MOD_ALT;
+        c[0].hk.vk = c[1].hk.vk = VK_RIGHT;
+        c[0].action = TPS_ACT_NEXT_TAB; c[0].needs_target = TPS_TARGET_BROWSERS;
+        c[1].action = TPS_ACT_NEXT_SHEET; c[1].needs_target = TPS_TARGET_SHEETS;
+        c[0].enabled = c[1].enabled = 1;
+        sim_init(&s, c, 2);
+        down(&s, TPS_VK_LCONTROL); down(&s, TPS_VK_LMENU);
+        tap(&s, VK_RIGHT);
+        s.target = TPS_TARGET_SHEETS;
+        tap(&s, VK_RIGHT);
+        up(&s, TPS_VK_LMENU); up(&s, TPS_VK_LCONTROL);
+        CHECK_EQ_INT(count_down(&s, TPS_VK_TAB, 1, CTRL), 1);
+        CHECK_EQ_INT(count_down(&s, TPS_VK_NEXT, 1, CTRL), 1);
+        expect_clean(&s, "shared");
+    }
+
+    /* 21. Injected key sequences always fit */
     {
         TpsEngine e;
         TpsMods all;

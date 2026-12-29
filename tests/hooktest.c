@@ -184,7 +184,7 @@ static void end(const char *scenario)
 
 static void set_targets(const char *targets, HookConfig *hc)
 {
-    lstrcpynA(hc->targets, targets, (int)sizeof hc->targets);
+    lstrcpynA(hc->targets[TPS_TARGET_BROWSERS], targets, (int)sizeof hc->targets[0]);
     hook_update(hc);
     pump(150);
 }
@@ -268,7 +268,7 @@ int main(void)
     ZeroMemory(&hc, sizeof hc);
     hc.notify = g_win;
     hc.notify_msg = WM_TEST_ACTION;
-    lstrcpynA(hc.targets, "hooktest.exe", (int)sizeof hc.targets);
+    lstrcpynA(hc.targets[TPS_TARGET_BROWSERS], "hooktest.exe", (int)sizeof hc.targets[0]);
     hc.bind[0].hk.mods = MOD_CONTROL | MOD_ALT; hc.bind[0].hk.vk = VK_RIGHT;
     hc.bind[0].action = TPS_ACT_NEXT_TAB; hc.bind[0].needs_target = 1; hc.bind[0].repeat = 1; hc.bind[0].enabled = 1;
     hc.bind[1].hk.mods = MOD_CONTROL | MOD_ALT; hc.bind[1].hk.vk = VK_LEFT;
@@ -381,6 +381,32 @@ int main(void)
     pump(150);
     expect(g_actions[TPS_ACT_HIBERNATE] == 1, s, "hibernate requested exactly once (repeat ignored)");
     expect(count_down('H', -1, -1, -1) == 0, s, "the H key did not leak through");
+    end(s);
+
+    s = "Excel sheets";
+    hc.bind[3].hk.mods = MOD_CONTROL; hc.bind[3].hk.vk = VK_END;
+    hc.bind[3].action = TPS_ACT_NEXT_SHEET; hc.bind[3].needs_target = TPS_TARGET_SHEETS; hc.bind[3].repeat = 1; hc.bind[3].enabled = 1;
+    hc.bind[4].hk.mods = MOD_CONTROL; hc.bind[4].hk.vk = VK_HOME;
+    hc.bind[4].action = TPS_ACT_PREV_SHEET; hc.bind[4].needs_target = TPS_TARGET_SHEETS; hc.bind[4].repeat = 1; hc.bind[4].enabled = 1;
+    hc.nbind = 5;
+    lstrcpynA(hc.targets[TPS_TARGET_SHEETS], "hooktest.exe", (int)sizeof hc.targets[0]);
+    set_targets("chrome.exe", &hc);
+    begin();
+    down(VK_LCONTROL); tap(VK_END); tap(VK_END); tap(VK_HOME); up(VK_LCONTROL);
+    pump(100);
+    expect(count_down(VK_NEXT, 1, 0, 0) == 2, s, "window got Ctrl+PageDown twice");
+    expect(count_down(VK_PRIOR, 1, 0, 0) == 1, s, "window got Ctrl+PageUp");
+    expect(count_down(VK_END, -1, -1, -1) + count_down(VK_HOME, -1, -1, -1) == 0, s, "Home / End did not leak through");
+    end(s);
+
+    s = "Excel not active";
+    lstrcpynA(hc.targets[TPS_TARGET_SHEETS], "excel.exe", (int)sizeof hc.targets[0]);
+    set_targets("chrome.exe, hooktest", &hc);
+    begin();
+    down(VK_LCONTROL); tap(VK_END); up(VK_LCONTROL);
+    pump(100);
+    expect(count_down(VK_END, 1, 0, 0) == 1, s, "Ctrl+End passed through unchanged");
+    expect(count_down(VK_NEXT, -1, -1, -1) == 0, s, "no PageDown");
     end(s);
 
     s = "paused";

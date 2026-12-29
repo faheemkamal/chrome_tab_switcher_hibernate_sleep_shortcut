@@ -5,6 +5,7 @@
 | Ctrl + Alt + → / ← | next / previous Chrome tab |
 | Ctrl + Alt + H | hibernate |
 | Ctrl + Alt + S | sleep (works on Modern Standby laptops) |
+| Ctrl + Fn + → / ← in Excel | next / previous sheet (Ctrl + End / Home) |
 | Bluetooth headset connected | a battery ring around the tray icon |
 
 ### Install
